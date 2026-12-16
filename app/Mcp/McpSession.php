@@ -147,7 +147,7 @@ final class McpSession
         }
         $answer = $this->service->call('access.token');
         if (($answer['seals'] ?? []) === []) {
-            if (($answer['waiting'] ?? false) === false) {
+            if (($answer['waiting'] ?? true) === false) {
                 $this->forgetRequest();
             }
 

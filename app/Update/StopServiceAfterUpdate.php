@@ -23,6 +23,8 @@ final class StopServiceAfterUpdate implements AfterUpdate
 
     private int $unlocked = 0;
 
+    private bool $wasRunning = false;
+
     private string $socketPath = '';
 
     public function __construct(private readonly ServiceDefinition $definition) {}
@@ -35,6 +37,7 @@ final class StopServiceAfterUpdate implements AfterUpdate
         if (! file_exists($this->socketPath)) {
             return;
         }
+        $this->wasRunning = true;
         try {
             $client = $this->definition->client(['client' => 'cli', 'name' => 'securenotes self-update'], false);
             $status = $client->call('status');
@@ -66,11 +69,15 @@ final class StopServiceAfterUpdate implements AfterUpdate
 
     public function message(): string
     {
+        if ($this->wasRunning && ! $this->stopped) {
+            return 'The securenotes service could not be stopped: the old version still runs and keeps what is unlocked. Stop it with `securenotes stop`; the next command starts the new version.'."\n";
+        }
         if (! $this->stopped) {
             return '';
         }
 
         return 'Stopped the securenotes service; the next command or MCP call starts the new version.'
-            .($this->unlocked === 0 ? '' : " It locked {$this->unlocked} unlocked project(s) or space(s) first: unlock them again in their TUI.")."\n";
+            .($this->unlocked === 0 ? '' : " It locked {$this->unlocked} unlocked project(s) or space(s) first: unlock them again in their TUI.")
+            .' Access tokens ended with it: an AI asks again.'."\n";
     }
 }
