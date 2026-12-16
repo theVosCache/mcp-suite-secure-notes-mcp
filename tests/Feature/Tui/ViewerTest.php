@@ -1,0 +1,168 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Client\KeyringEditor;
+use App\Client\OwnRecords;
+use App\Tui\Viewer\ViewerData;
+use App\Tui\Viewer\ViewerScreen;
+use PhpTui\Term\Event\CharKeyEvent;
+use PhpTui\Term\KeyCode;
+use PhpTui\Term\KeyModifiers;
+use Tests\Support\InProcess;
+use Tests\Support\InProcessBackend;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
+use TheVosCache\McpSuite\Tui\Notifier;
+use TheVosCache\McpSuite\Tui\TabbedViewer;
+use TheVosCache\McpSuite\Tui\Testing\Keys;
+use TheVosCache\McpSuite\Tui\Testing\Render;
+
+beforeEach(function (): void {
+    $this->svc = new InProcess;
+    $this->cli = $this->svc->client('cli');
+    (new KeyringEditor($this->cli))->create('keyring password');
+    $this->cli->call('container.create', ['name' => 'Acme', 'kind' => 'project', 'protection' => 'keyring']);
+    $this->cli->call('container.create', ['name' => 'Beta', 'kind' => 'project', 'protection' => 'keyring']);
+    $this->cli->call('container.create', ['name' => 'Team', 'kind' => 'space', 'protection' => 'keyring']);
+    $this->cli->call('container.link', ['project' => 'acme', 'space' => 'team', 'mode' => 'write']);
+    $this->cli->call('container.link', ['project' => 'beta', 'space' => 'team', 'mode' => 'write']);
+    $this->bells = [];
+});
+
+function viewerOf(object $test, string $kind, string $slug): array
+{
+    $backend = new InProcessBackend($test->svc->client('viewer'));
+    $data = new ViewerData($backend, $kind, $slug, notifier: new Notifier(function (string $out) use ($test): void {
+        $test->bells[] = $out;
+    }));
+    $data->open();
+
+    return [ViewerScreen::viewer($data), $data, $backend];
+}
+
+function unlockScreen(TabbedViewer $viewer, string $password = 'keyring password'): void
+{
+    Keys::type($viewer, $password);
+    Keys::press($viewer, KeyCode::Enter);
+    $viewer->tick();
+}
+
+function containerLocked(object $test, string $slug): bool
+{
+    return collect($test->cli->call('container.list')['containers'])->firstWhere('slug', $slug)['locked'];
+}
+
+it('opens on its lock screen, unlocks through the handover, and keeps no secret in the TUI', function (): void {
+    [$viewer, $data, $backend] = viewerOf($this, 'project', 'acme');
+
+    expect($viewer->showsLockScreen())->toBeTrue()
+        ->and(Render::text($viewer->build()))->toContain('Unlock project Acme');
+
+    unlockScreen($viewer);
+
+    expect($viewer->showsLockScreen())->toBeFalse()
+        ->and(containerLocked($this, 'acme'))->toBeFalse()
+        ->and(Render::text($viewer->build()))->toContain('Overview')->toContain('Notes')->toContain('Review')
+        ->and($backend->caller->transcript())->not->toContain('keyring password')
+        ->and(serialize(array_map(fn ($v) => is_object($v) ? get_class($v) : $v, get_object_vars($data->unlocker))))->not->toContain('keyring password');
+});
+
+it('refuses a second TUI for the same container', function (): void {
+    viewerOf($this, 'project', 'acme');
+
+    expect(fn () => viewerOf($this, 'project', 'acme'))->toThrow(ServiceError::class, 'already open');
+});
+
+it('locks the container in the service on Esc, and when the TUI goes away', function (): void {
+    [$viewer, , $backend] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+
+    Keys::press($viewer, KeyCode::Esc);
+    expect($viewer->showsLockScreen())->toBeTrue()
+        ->and(containerLocked($this, 'acme'))->toBeTrue();
+
+    unlockScreen($viewer);
+    expect(containerLocked($this, 'acme'))->toBeFalse();
+    $backend->caller->client->disconnect();
+    expect(containerLocked($this, 'acme'))->toBeTrue();
+});
+
+it('rings and says which AI waits when a call is held, and runs it after the unlock', function (): void {
+    [$viewer] = viewerOf($this, 'project', 'acme');
+    $ai = $this->svc->client('mcp', 'claude-code');
+    $ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $id = $ai->send('notes.index');
+
+    $viewer->tick();
+    expect($this->bells)->toHaveCount(1)
+        ->and(Render::text($viewer->build(), 140))->toContain('claude-code waits on project acme');
+
+    unlockScreen($viewer);
+    expect($ai->answer($id)['result'])->toHaveKey('project');
+});
+
+it('writes a note in the TUI, reviewed at once, and approves what an AI wrote', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, 'n');
+    Keys::type($viewer, 'Runbook');
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, 'ops');
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, 'How we run it.');
+    $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+    Keys::type($viewer, 'Step one.');
+    Keys::press($viewer, KeyCode::Enter);
+    Keys::type($viewer, 'Step two.');
+    $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+    $viewer->tick();
+
+    $text = Render::text($viewer->build(), 110, 30);
+    expect($text)->toContain('ops/Runbook')->toContain('Step one.')->toContain('Step two.')
+        ->and($data->review)->toBe([]);
+
+    $ai = $this->svc->client('mcp', 'claude-code');
+    $ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $ai->call('notes.create', ['title' => 'From the AI', 'summary' => 'An AI note.', 'body' => 'Hello.']);
+    $viewer->tick();
+    expect(Render::text($viewer->build(), 110, 30))->toContain('◆')->toContain('Review (1)');
+
+    Keys::press($viewer, KeyCode::Tab, 2);
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+    expect($data->review)->toBe([])
+        ->and(Render::text($viewer->build(), 80, 30))->toContain('Nothing waits for review');
+});
+
+it('redraws a shared space in one project TUI when another project TUI changes it', function (): void {
+    [$alpha, $alphaData] = viewerOf($this, 'project', 'acme');
+    [$beta, $betaData] = viewerOf($this, 'project', 'beta');
+    unlockScreen($alpha);
+    unlockScreen($beta);
+    $before = $betaData->version;
+
+    $alphaData->act('notes.create', ['space' => 'team', 'title' => 'Shared', 'summary' => 'For both.', 'body' => 'x']);
+    $beta->tick();
+
+    expect($betaData->version)->toBeGreaterThan($before)
+        ->and(collect($betaData->index['spaces'])->firstWhere('slug', 'team')['notes'][0]['path'])->toBe('Shared');
+});
+
+it('unlocks a linked space with its own password from the Spaces tab', function (): void {
+    $records = OwnRecords::make('vault password');
+    $this->cli->call('container.create', ['name' => 'Vault', 'kind' => 'space', 'protection' => 'own', 'encryption' => $records['encryption'], 'keypair' => $records['keypair']]);
+    $this->cli->call('container.link', ['project' => 'acme', 'space' => 'vault']);
+    [$viewer] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    Keys::press($viewer, KeyCode::Tab, 2);
+    Keys::press($viewer, KeyCode::Down);
+    expect(Render::text($viewer->build()))->toContain('vault')->toContain('locked');
+
+    Keys::type($viewer, 'u');
+    Keys::type($viewer, 'vault password');
+    Keys::press($viewer, KeyCode::Enter);
+    $viewer->tick();
+
+    expect(containerLocked($this, 'vault'))->toBeFalse();
+});
