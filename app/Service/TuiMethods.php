@@ -1,0 +1,211 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Service;
+
+use App\Actions\Containers\UnlockContainer;
+use App\Containers\ContainerSession;
+use App\Data\ContainerConfig;
+use App\Enums\ContainerKind;
+use App\Exceptions\DecryptionFailed;
+use App\Handover\SealedHandover;
+use TheVosCache\McpSuite\Service\Server\Call;
+use TheVosCache\McpSuite\Service\Server\Connection;
+use TheVosCache\McpSuite\Service\Server\Handler;
+use TheVosCache\McpSuite\Service\Server\Service;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
+
+/**
+ * The container TUIs (decisions 4 to 6, 16): a TUI opens one container (tui.open; one own TUI per container), unlocks
+ * it in its own process and hands the master keys over sealed to the run key (unlock). The service holds them for
+ * that TUI's connection: they are wiped when the TUI locks or goes away and nobody else holds them, on the idle lock,
+ * or when the service ends. A space linked to the project is held by every project TUI that has it open, and by its
+ * own TUI.
+ */
+final readonly class TuiMethods implements Handler
+{
+    public const string OPENED = 'tui';
+
+    public function __construct(private ServiceState $state) {}
+
+    public function methods(): array
+    {
+        return ['tui.open', 'unlock', 'lock', 'tui.activity'];
+    }
+
+    public function handle(Call $call): array
+    {
+        return match ($call->method) {
+            'tui.open' => $this->open($call),
+            'unlock' => $this->unlock($call),
+            'lock' => $this->lock($call),
+            'tui.activity' => $this->activity($call),
+            default => throw ServiceError::notFound("No method {$call->method}."),
+        };
+    }
+
+    /**
+     * A TUI connection ended: it lets go of everything it held, and its container has no own TUI any more.
+     */
+    public function gone(Connection $connection, Service $service): void
+    {
+        $this->state->forgetTui($connection->id);
+        $this->state->release($connection->id, $service, 'tui_closed');
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function open(Call $call): array
+    {
+        $config = $this->state->containerOf($call);
+        if (($call->connection->attributes[self::OPENED] ?? null) !== null) {
+            throw ServiceError::refused('This TUI already opened a container.');
+        }
+        $tui = $this->state->tuiOf($config);
+        if ($tui !== null && $tui !== $call->connection->id) {
+            throw ServiceError::refused("'{$config->name}' is already open in another TUI.");
+        }
+        $this->state->setTui($config, $call->connection->id);
+        $call->connection->attributes[self::OPENED] = ServiceState::keyOf($config->kind->value, $config->slug);
+        // A space already unlocked through a project is reused by its own TUI, without its password (decision 16).
+        $this->state->addHolder($config, $call->connection->id);
+
+        return [
+            'run_key' => base64_encode($this->state->runKey()->publicKey()),
+            'container' => $this->describe($config),
+            'spaces' => array_map(fn (array $linked): array => [
+                ...$this->describe($linked['space']),
+                'mode' => $linked['mode'],
+            ], $this->linkedSpaces($config)),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function unlock(Call $call): array
+    {
+        $config = $this->opened($call);
+        $seals = $call->params['seals'] ?? [];
+        if (! is_array($seals)) {
+            throw ServiceError::invalid("'seals' is a map of container id to seal.");
+        }
+        $allowed = [$config->id => $config];
+        foreach ($this->linkedSpaces($config) as $linked) {
+            $allowed[$linked['space']->id] = $linked['space'];
+        }
+
+        $unlocked = [];
+        foreach ($seals as $id => $seal) {
+            $target = $allowed[(string) $id] ?? throw ServiceError::refused('A seal for a container this TUI did not open, or that is not linked to it.');
+            if (! is_string($seal)) {
+                throw ServiceError::invalid('A seal is a string.');
+            }
+            if ($this->state->held($target) instanceof HeldContainer) {
+                $this->state->addHolder($target, $call->connection->id);
+
+                continue;
+            }
+            try {
+                $masterKey = resolve(SealedHandover::class)->open($seal, $target, $this->state->runKey());
+            } catch (DecryptionFailed) {
+                throw ServiceError::invalid("The seal for '{$target->name}' does not open with this service run's key, or was made for another container.");
+            }
+            $session = ContainerSession::locked($target);
+            resolve(UnlockContainer::class)->open($session, $masterKey, null);
+            $this->state->hold($session, $call->connection->id);
+            $unlocked[] = $target->slug;
+            $call->service->emit('lock.changed', ['kind' => $target->kind->value, 'slug' => $target->slug, 'locked' => false, 'why' => 'unlock']);
+            $this->state->log->write("unlocked {$target->kind->value}:{$target->slug} for a TUI.");
+        }
+
+        // A linked space already unlocked elsewhere is reused, without its password (decision 16).
+        if (! $this->state->isLocked($config)) {
+            foreach ($this->linkedSpaces($config) as $linked) {
+                $this->state->addHolder($linked['space'], $call->connection->id);
+            }
+        }
+        $this->state->resumeWaiting();
+
+        return ['unlocked' => $unlocked];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function lock(Call $call): array
+    {
+        if ($call->connection->kind === 'viewer') {
+            return ['locked' => $this->state->release($call->connection->id, $call->service, 'lock')];
+        }
+        if (isset($call->params['kind']) || isset($call->params['slug'])) {
+            $config = $this->state->containerOf($call);
+            $key = ServiceState::keyOf($config->kind->value, $config->slug);
+
+            return ['locked' => $this->state->wipe($key, $call->service, 'lock') ? [$key] : []];
+        }
+
+        return ['locked' => $this->state->wipeAll($call->service, 'lock')];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function activity(Call $call): array
+    {
+        $this->state->touchHeldBy($call->connection->id);
+
+        return ['ok' => true];
+    }
+
+    private function opened(Call $call): ContainerConfig
+    {
+        $key = $call->connection->attributes[self::OPENED] ?? null;
+        if (! is_string($key)) {
+            throw ServiceError::refused('Open a container first (tui.open).');
+        }
+        [$kind, $slug] = explode(':', $key, 2);
+
+        return $this->state->find(ContainerKind::from($kind), $slug)
+            ?? throw ServiceError::notFound('The container this TUI opened no longer exists.');
+    }
+
+    /**
+     * The spaces linked to a project, with the link's mode now. A space has none.
+     *
+     * @return list<array{space: ContainerConfig, mode: string}>
+     */
+    private function linkedSpaces(ContainerConfig $config): array
+    {
+        if ($config->isSpace()) {
+            return [];
+        }
+        $linked = [];
+        foreach ($this->state->store()->spaces() as $space) {
+            $link = $space->linkFor($config->id);
+            if ($link !== null) {
+                $linked[] = ['space' => $space, 'mode' => $link->mode->value];
+            }
+        }
+
+        return $linked;
+    }
+
+    /**
+     * What a TUI needs to unlock a container in its own process: its plain config (wrapped keys and seals only).
+     *
+     * @return array<string, mixed>
+     */
+    private function describe(ContainerConfig $config): array
+    {
+        return [
+            'kind' => $config->kind->value,
+            'slug' => $config->slug,
+            'name' => $config->name,
+            'locked' => $this->state->isLocked($config),
+            'config' => $config->toArray(),
+        ];
+    }
+}

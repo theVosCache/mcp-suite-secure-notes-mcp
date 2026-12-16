@@ -1,0 +1,239 @@
+# Security design of SecureNotesMcp
+
+This page describes how SecureNotesMcp (`securenotes`) encrypts its data and where keys live while it runs, so a
+reviewer can check it without reading the code first. It describes what the code does today. Where something is weak
+or missing, it says so (section 9). The crypto (sections 2 to 6) comes from mdvrc-v2's design, with this tool's own
+context strings; what changed is that one long-running **service** now holds the unlocked keys, instead of a viewer
+process per container (section 8).
+
+Status: **designed and implemented by one developer with an AI assistant. It has not been reviewed by an independent
+security expert.** A review after the build is planned (decision 17 of `docs/plan/secure_notes.md` in the workspace).
+Built so far: phases 1 to 3 of the build plan (the crypto, the service, containers, links and unlocking). Notes,
+the MCP server, the TUIs and access tokens come in later phases; sections that depend on them say so.
+
+Code to read alongside this page: `app/Crypto/CryptoService.php`, `app/Vault/*`, `app/Keyring/*`,
+`app/Containers/*`, `app/Unlock/*`, `app/Handover/*`, `app/Service/*`, `app/Client/*`.
+
+## 1. What is protected, and against whom
+
+Protected:
+- The **content of items** in a project or space vault while they are stored as files: everything about an item is
+  inside the ciphertext.
+- **Tampering** with those files: a modified or swapped file fails to decrypt.
+
+Threat model: someone gets a copy of the files in the home (`~/.securenotes`: a backup, a synced folder, a stolen disk
+without disk encryption, another user on the machine) but does not have the keyring password, a recovery key or the
+hardware key.
+
+Not protected:
+- Anything while a container is **unlocked**: its master key is in the memory of the service process, and AIs
+  connected through the MCP server can read and write it (phase 4 on).
+- **Malware or another process running as the same user**, which can read process memory, connect to the service's
+  socket, or read the files.
+- **Metadata**, see section 7.
+- **Containers without a password** (`protection: none`): their items are plain files.
+
+## 2. Primitives
+
+All cryptography comes from libsodium (the PHP `sodium` extension) and PHP's CSPRNG. Nothing is implemented by hand.
+
+| Purpose | Primitive | Parameters |
+|---|---|---|
+| Encrypting items and wrapping keys | XChaCha20-Poly1305 (IETF AEAD), `sodium_crypto_aead_xchacha20poly1305_ietf_*` | 256-bit key, 24-byte random nonce, 16-byte tag |
+| Sealing a master key to the keyring | libsodium sealed box (`sodium_crypto_box_seal`: X25519 + XSalsa20-Poly1305, ephemeral sender key) | |
+| Turning a password into a key | Argon2id (`sodium_crypto_pwhash`, ALG_ARGON2ID13) | libsodium "moderate" by default: 3 passes, 256 MiB; 16-byte random salt. Stored with the records, overridable with `SECURENOTES_KDF_OPS` and `SECURENOTES_KDF_MEM` |
+| Turning a hardware key's secret into a key | HKDF-SHA-256 (`hash_hkdf`) | 32-byte output, fixed context strings (below) |
+| Turning the recovery key into a key | keyed BLAKE2b (`sodium_crypto_generichash`) | 32-byte output, key `securenotes-recovery-v1` |
+| Random values (keys, salts, nonces, ids) | `random_bytes` | |
+
+Context strings that separate the uses of keys: `securenotes-master-key-v1` (associated data when wrapping a master key),
+`securenotes-keypair-secret-v1` (associated data when encrypting a keypair's secret half), `securenotes-fido2-v1`,
+`securenotes-password-and-fido2-v1`, `securenotes-recovery-v1`.
+
+## 3. Key hierarchy
+
+```
+password ──Argon2id(salt)──► password key ─┐
+recovery key ──BLAKE2b────► recovery wrap key ─┤  each wraps (AEAD)
+hardware key secret ──HKDF──► key wrap key ─┤ ─────────────────► keyring master key ──► keyring secret key (X25519)
+password key ‖ secret ──HKDF──► combined key ─┘                                              │ opens sealed boxes
+                                                                                               ▼
+                                               container master key (32 random bytes, sealed to the keyring public key)
+                                                                                               │
+                                                                    encrypts every item of the container (AEAD)
+```
+
+- **The keyring** (`keyring.json`, one per securenotes home) has a random master key, wrapped once per unlock method
+  (section 4), and an X25519 keypair. The master key only encrypts the keypair's secret half; it never encrypts items.
+- **Every encrypted container** (project or space) has its own random master key, which encrypts its items. How that
+  key is protected is the container's **protection**:
+  - `keyring`: the master key is **sealed to the keyring's public key** and stored in the container's config with
+    the keyring's id. Sealing needs only the public key, so a container joins the keyring without anything being
+    unlocked.
+  - `own`: the master key is wrapped by the container's own unlock records, exactly like the keyring's. The keyring
+    cannot open it.
+  - `none`: no master key; items are plain files.
+- **Every encrypted container also has a keypair** (secret half encrypted with its master key), so things can be
+  sealed to it without unlocking it. Nothing uses it yet.
+- Because items are encrypted with a master key and not with a password, **changing a password only rewrites one
+  small record**: the keyring password change touches no container at all.
+
+## 4. Unlock methods
+
+The keyring and containers with `own` protection use the same records.
+
+| Method (record type) | Wrap key derived from | Notes |
+|---|---|---|
+| `password` | Argon2id(password, random 16-byte salt) | Minimum length 8 characters (see limitations). |
+| `recovery` | The recovery key: 32 random bytes shown as 64 hex characters in 8 groups, shown once at creation | Always present. Opens in every policy, including password AND key. |
+| `fido2` (password OR key) | HKDF(hmac-secret of the key for a stored credential id and a random 32-byte salt) | The key opens it on its own. Several keys possible, each with its own record. |
+| `password_fido2` (password AND key) | HKDF(password key ‖ hmac-secret) | Needs both. There is **deliberately no password check** that works without the key (no stored verifier), so a copy of the config gives no way to guess passwords without the key. Only one key. |
+
+Hardware keys are FIDO2 authenticators used through the libfido2 command line tools. Credentials are non-resident
+(nothing is stored on the key), with the `hmac-secret` extension, for the fixed relying party id `securenotes.local`. A key
+can be made to demand its PIN on every use with `credProtect` level 3, which the key itself enforces. By default a key
+is touch only. In mdvrc-v2, where this code comes from, the whole flow
+(enrol, open with the key, password AND key, a wrong password, the key alone, a password change in AND mode, back to
+OR, removal) was checked against the keyring on one real key: a YubiKey 5 (firmware 5.4.3), PIN required. Other
+FIDO2 keys may behave differently.
+
+**Policies** (derived from which records exist, never stored separately):
+- password only: `password` + `recovery`
+- password OR key: `password` + `recovery` + one or more `fido2`
+- password AND key: `password_fido2` + `recovery`
+
+## 5. How items are stored
+
+Each item is one file in `vault.<generation>/` of the container's folder.
+
+- **File name:** 32 random hex characters (128 bits), so names reveal nothing about content.
+- **File format:** the 4 bytes `SNV1`, then 24-byte nonce, then ciphertext and 16-byte tag.
+- **Associated data:** the item id (the file name). Copying a file under another name makes it fail to decrypt. A
+  fresh random nonce is used for every write.
+- Writes go through a temporary file in the same folder and a rename, so a file is never half written. Files are
+  created with mode 0600 and folders with 0700.
+
+## 6. Changing protection
+
+- **Between none, keyring and own:** every item is copied into a new vault generation (`vault.N+1`) under a **new
+  random master key** (or none), read back and compared, and only then the config is rewritten atomically to point
+  at it. Anything that fails before that rewrite leaves the old vault and config untouched. The old generation is
+  deleted afterwards (and orphaned generations are removed the next time the container is opened). The keypair is
+  kept and its secret half moved to the new master key; going to `none` drops it. **Access tokens** that held the old
+  key get the new one sealed to their public key right after the config switch (`VaultMigrator::resealTokens`), so
+  they keep working. That is a separate file write after the switch, so a call in between fails (the project answers
+  that the token no longer opens it, a space reads as locked) and works again on the next call. Going to `none` drops a project's tokens and a space's seal.
+- **Change the keyring password:** rewrites the keyring's password record only. In password AND key mode the key is
+  touched once, because its secret is part of the new record. No container changes.
+- **Change an own password:** rewrites that container's password record only.
+- **Add or remove a key, switch between OR and AND:** rewrites unlock records only, for the keyring or an own
+  container. Switching to AND asks for the password again, because it goes into the new record. Existing standalone
+  keys are removed in that step, since they would open it alone.
+
+## 7. What is visible on disk
+
+In `keyring.json` and in `project.json` / `space.json`: the same as mdvrc-v2 (not encrypted, not authenticated): ids,
+names and slugs, dates, the Argon2 parameters, the unlock records (salts and wrapped keys; per hardware key its label,
+credential id, salt, relying party and whether it demands a PIN), public keys and encrypted secret keys, the
+protection, for `keyring` the keyring id and the sealed master key, and for a space its links (which project ids may
+read or write it, and since when).
+
+In `run/`: the service's socket `securenotes.sock` (0600, in the 0700 `run` folder) and its lock file. No keys.
+
+In `log/securenotes.log`: what the service did (started, a container created, linked, unlocked or locked and why,
+stopped). Never a password, a key, a call's parameters or note text. In `log.jsonl` (decision 13): per AI call, the
+client name as the client reported it, the method, the target container, success and the time. No arguments, no
+results.
+
+In the vault folders: random file names, **file sizes, modification times and the number of files**.
+
+None of that allows opening a vault without a password, recovery key or hardware key. It does reveal which projects
+and spaces exist, which use the keyring, which projects share which spaces, roughly how many items each has, how big
+they are and when they changed, and which AI client used which container when.
+
+## 8. Runtime behaviour
+
+**One process holds unlocked keys: the service** (`securenotes serve`, one per user, started by its first client,
+socket in the home, umask 0077). The MCP servers, the CLI, the dashboard and the container TUIs are its clients over
+the socket; none of them reads or writes the vaults or configs. The service starts with **everything locked**.
+
+**Unlocking is a sealed handover** (decision 4, `app/Handover`, `app/Client/Unlocker.php`):
+1. At start the service makes an X25519 key pair for this run (`RunKey`). The secret half stays in its memory only,
+   is never serialized, and is wiped when the service ends. A seal made for an earlier run opens nothing.
+2. A container TUI asks the service for the container (`tui.open`; only one own TUI per container, decision 6) and
+   gets the run's public key and the plain configs it needs (`keyring.json` through `keyring.get`, the container's
+   config with its seal or own records).
+3. The TUI unlocks the keyring, or the container's own records, **in its own process** with what the user typed or
+   the security key. It seals each master key to the run key, bound to the container's id and vault generation
+   (`SealedHandover`: the binding is inside the sealed message and checked when it is opened), and wipes the keyring
+   and every key at once.
+4. It sends only the seals (`unlock`). The service opens them, checks them against the container, and holds the
+   master key in a `ContainerSession` for that TUI's connection.
+
+So no password, recovery key or unsealed master key crosses the socket during an unlock. Tests record every line both
+ways and check that.
+
+**Keyring changes** (create, password, security keys) run the same way: the client works on a copy of `keyring.json`
+in memory (`KeyringStore::inMemory`, `app/Client/KeyringEditor.php`), with the credentials staying in its process, and
+sends the new keyring (wrapped keys only) with the hash of the one it replaces (`keyring.replace`; refused when the
+keyring changed in between, or when the id differs). A container with its own password is made, and its records
+changed, the same way (`OwnRecords`, `container.records.replace`). A protection change to `own` sends the new master
+key sealed to the run key.
+
+**When a container is locked again** (decision 5): when its TUI locks it (`lock`) or goes away (the connection ends:
+the TUI quit, was killed, or the terminal closed), on the idle lock (decision 12: 30 minutes without a key press in a
+TUI that holds it or an AI call on it, `SECURENOTES_IDLE_LOCK_SECONDS`), on `securenotes lock`, and when the service
+ends. Locking overwrites the session's master key and the vault's own copy of it with `sodium_memzero`; the session
+then refuses everything, also through a reference to its old vault.
+
+**Shared spaces** (decision 16): a space linked to several projects has one key in the service, held by every TUI
+that has it open (its own TUI and every project TUI it is linked to). It is wiped when the last of them lets go, or
+on its idle lock. A space unlocked through one project is used by another project's TUI **without asking for its
+password again**, for as long as it stays unlocked; each project still reaches it only with its own link's mode, and
+only while linked.
+
+**Held calls**: an AI call on a locked container waits up to `SECURENOTES_UNLOCK_WAIT_SECONDS` (default 50) while a
+TUI that can unlock it is open, and the service sends `call.held` so that TUI can ring and say which client waits;
+unlocked in time, the call runs, else it is answered `locked`. With no such TUI open, it is answered `locked` at once.
+
+**Client kinds** decide what each client may call (`app/Service/SecureNotesService.php`): an `mcp` client (an AI) can
+never call the keyring, container changes, `unlock` or `lock`; only a TUI (`viewer`) can open and unlock; the CLI and
+the dashboard manage. The client name is what the client reported; it is logged, never trusted.
+
+**Ending**: on `service.stop`, `self-update`, SIGTERM, SIGINT and SIGHUP the service answers held calls with
+`locked`, wipes every master key and the run key, and removes its socket. A crash or SIGKILL loses the keys with the
+process.
+
+## 9. Known limitations
+
+1. **No independent review** (planned, decision 17).
+2. **One secret opens every keyring container**, as in mdvrc-v2.
+3. **Master keys are not rotated by password changes**; a protection change makes a new one, old copies of the files
+   stay readable with the old key.
+4. **Unlinking a space is not revocation**: a project that could read a space keeps what it read.
+5. **The recovery key bypasses password AND key.**
+6. **Touch-only keys** in password OR key mode: the key plus a copy of the files opens the keyring.
+7. **Password rules are minimal:** at least 8 characters, no strength check, no rate limiting.
+8. **No secure erase** of old vault generations and removed files.
+9. **Configs are not authenticated**: someone with write access can lock you out, downgrade settings, or swap a
+   sealed master key for one they made. A seal for another keyring id is refused.
+10. **Memory**: keys and plaintext may reach swap or a core dump; `sodium_memzero` wipes our copies, PHP may keep
+    others in freed memory. The service is long-running, so this window is longer than with mdvrc's viewers.
+11. **Same-user access**: anything running as the same user can connect to the service's socket and act as a client
+    of any kind (it can claim to be a TUI), read process memory, or read the files. Client kinds keep honest clients
+    apart; they are not a security boundary against such a process.
+12. **A shared space is unlocked for every linked project** while any TUI holds it (decision 16): a second project's
+    TUI and its AI sessions use it without the space's password.
+13. **libsodium is not a FIPS 140 validated module.**
+14. **The logs can be edited** by anyone with write access to the home.
+
+## 10. How to check the claims
+
+- Run `./vendor/bin/pest`: `CryptoServiceTest`, `VaultTest`, `KeyringTest`, `ContainerAccessTest`, `ProtectionTest`,
+  `HardwareKeyTest`, `SealedHandoverTest` cover sections 2 to 6, including a flipped bit, a file copied under another
+  id, a wrong key, a seal for another keyring, every policy change, and a seal for another run, container or vault
+  generation. `Service/UnlockTest`, `Service/SharedSpacesTest` and `Service/ServiceProcessTest` cover section 8: the
+  recorded socket lines, one TUI per container, every way of locking, held calls, shared spaces, SIGTERM and
+  `service.stop`.
+- Look at an encrypted vault file: it starts with `SNV1` and contains no readable text.
+- Read `app/Crypto/CryptoService.php` (all primitive calls) and `app/Handover/SealedHandover.php`.

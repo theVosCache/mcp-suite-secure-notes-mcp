@@ -1,0 +1,184 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Service;
+
+use App\Data\KeyringConfig;
+use App\Enums\ContainerKind;
+use App\SecureNotes;
+use RuntimeException;
+use TheVosCache\McpSuite\Common\Support\AtomicFile;
+use TheVosCache\McpSuite\Service\Client\ServiceClient;
+use TheVosCache\McpSuite\Service\Server\Connection;
+use TheVosCache\McpSuite\Service\Server\Service;
+use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
+use Throwable;
+
+/**
+ * securenotes's service on the shared service package: the socket in the home, API version 1, the client kinds of
+ * service_api_v1.md and the methods each may call. It starts locked with a new run key, locks idle containers, and
+ * wipes every key before it exits.
+ */
+final class SecureNotesService extends ServiceDefinition
+{
+    public const int API = 1;
+
+    /** What a Unix socket path may hold (macOS: 104 bytes with the end), as the service package checks. */
+    public const int MAX_SOCKET_PATH = 100;
+
+    /** What an AI's MCP server may call: never keyring, container changes, unlock or lock. */
+    public const array MCP = ['container.list', 'container.check'];
+
+    /** What a container TUI may call. */
+    public const array VIEWER = [
+        'container.list', 'container.check', 'keyring.get',
+        'tui.open', 'unlock', 'lock', 'tui.activity',
+        'container.records.replace', 'container.protection',
+    ];
+
+    /** What only a TUI does: never the CLI or the dashboard. */
+    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity'];
+
+    public function __construct(private readonly ServiceState $state, private readonly string $version) {}
+
+    public function name(): string
+    {
+        return SecureNotes::NAME;
+    }
+
+    public function socketPath(): string
+    {
+        return $this->state->home.'/run/securenotes.sock';
+    }
+
+    public function apiVersion(): int
+    {
+        return self::API;
+    }
+
+    public function version(): string
+    {
+        return $this->version;
+    }
+
+    public function clientKinds(): array
+    {
+        $manage = array_values(array_diff($this->allMethods(), self::TUI_ONLY));
+
+        return [
+            'cli' => $manage,
+            'dashboard' => $manage,
+            'viewer' => [...self::VIEWER, 'status', 'subscribe', 'unsubscribe'],
+            'mcp' => [...self::MCP, 'status', 'subscribe', 'unsubscribe'],
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function allMethods(): array
+    {
+        $methods = ['status', 'subscribe', 'unsubscribe', 'service.stop'];
+        foreach ($this->handlers() as $handler) {
+            $methods = [...$methods, ...$handler->methods()];
+        }
+
+        return $methods;
+    }
+
+    public function handlers(): array
+    {
+        return [
+            new KeyringMethods($this->state),
+            new ContainerMethods($this->state),
+            new TuiMethods($this->state),
+        ];
+    }
+
+    public function errorCodes(): array
+    {
+        return ['locked', 'conflict', 'check', 'no_target'];
+    }
+
+    public function status(Service $service): array
+    {
+        $keyring = KeyringMethods::current()['keyring'];
+        $containers = [];
+        foreach ([ContainerKind::Project, ContainerKind::Space] as $kind) {
+            foreach ($this->state->store()->all($kind) as $config) {
+                $containers[] = (new ContainerMethods($this->state))->describe($config);
+            }
+        }
+
+        return [
+            'home' => $this->state->home,
+            'keyring' => $keyring === null ? null : ['policy' => $this->policyOf($keyring)],
+            'containers' => $containers,
+            'held_calls' => $this->state->waitingCount(),
+            'idle_lock_seconds' => $this->state->idleSeconds,
+            'problems' => $this->state->problems,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $keyring
+     */
+    private function policyOf(array $keyring): string
+    {
+        try {
+            return KeyringMethods::policy(KeyringConfig::fromArray($keyring));
+        } catch (Throwable) {
+            return 'unreadable';
+        }
+    }
+
+    public function boot(Service $service): void
+    {
+        AtomicFile::ensureDirectory($this->state->home);
+        $this->state->runKey();
+        $this->state->log->write('service started (pid '.getmypid().", version {$this->version}); everything is locked.");
+
+        $service->timers()->every(15.0, function () use ($service): void {
+            $this->state->lockIdle($service);
+        });
+    }
+
+    /**
+     * Before it exits: every held call is answered `locked`, every master key and the run key are wiped.
+     */
+    public function stopping(Service $service): void
+    {
+        $this->state->shutdown($service);
+        $this->state->log->write('service stopped; every key was wiped.');
+    }
+
+    public function disconnected(Connection $connection, Service $service): void
+    {
+        (new TuiMethods($this->state))->gone($connection, $service);
+    }
+
+    public function client(array $identity, bool $autostart = true): ServiceClient
+    {
+        if (strlen($this->socketPath()) > self::MAX_SOCKET_PATH) {
+            throw new RuntimeException("The socket path is too long for a Unix socket ({$this->socketPath()}): set SECURENOTES_HOME to a shorter folder.");
+        }
+
+        return parent::client($identity, $autostart);
+    }
+
+    public function serveCommand(): array
+    {
+        return [...SecureNotes::command(), 'serve'];
+    }
+
+    public function serviceEnvironment(): array
+    {
+        return ['SECURENOTES_HOME' => $this->state->home];
+    }
+
+    public function logPath(): string
+    {
+        return $this->state->home.'/log/service.log';
+    }
+}

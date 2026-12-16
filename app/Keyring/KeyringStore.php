@@ -11,15 +11,33 @@ use TheVosCache\McpSuite\Common\Support\AtomicFile;
 use Throwable;
 
 /**
- * keyring.json: one keyring per securenotes home.
+ * keyring.json: one keyring per securenotes home. The service reads and writes the file. A client (a TUI or the CLI)
+ * works on a copy it got from the service, held in memory (inMemory()), and sends the result back: so the unchanged
+ * keyring actions run in the client's process, with the password and the keys never leaving it.
  */
-final readonly class KeyringStore
+final class KeyringStore
 {
-    public function __construct(private ContainerPaths $paths) {}
+    private bool $inMemory = false;
+
+    private ?KeyringConfig $memory = null;
+
+    public function __construct(private readonly ContainerPaths $paths) {}
+
+    /**
+     * A store that holds one keyring in memory and never touches the file; null: no keyring yet.
+     */
+    public static function inMemory(ContainerPaths $paths, ?KeyringConfig $keyring): self
+    {
+        $store = new self($paths);
+        $store->inMemory = true;
+        $store->memory = $keyring;
+
+        return $store;
+    }
 
     public function exists(): bool
     {
-        return is_file($this->paths->keyring());
+        return $this->inMemory ? $this->memory instanceof KeyringConfig : is_file($this->paths->keyring());
     }
 
     /**
@@ -29,6 +47,10 @@ final readonly class KeyringStore
     {
         if (! $this->exists()) {
             throw KeyringUnavailable::missing();
+        }
+
+        if ($this->inMemory) {
+            return $this->memory ?? throw KeyringUnavailable::missing();
         }
 
         try {
@@ -42,6 +64,12 @@ final readonly class KeyringStore
 
     public function save(KeyringConfig $keyring): void
     {
+        if ($this->inMemory) {
+            $this->memory = $keyring;
+
+            return;
+        }
+
         AtomicFile::write(
             $this->paths->keyring(),
             json_encode($keyring->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR).PHP_EOL,

@@ -4,14 +4,21 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Crypto\CryptoService;
 use App\SecureNotes;
+use App\Service\SecureNotesService;
+use App\Service\ServiceState;
 use App\Setup\NotesSetup;
+use App\Support\CallLog;
+use App\Support\ServiceLog;
 use App\Unlock\Fido2\Fido2Cli;
 use App\Unlock\Fido2\Fido2Runner;
 use App\Unlock\PinHandover;
 use Illuminate\Support\ServiceProvider;
+use TheVosCache\McpSuite\Common\Home\HomeFolder;
 use TheVosCache\McpSuite\Common\Setup\SetupDefinition;
 use TheVosCache\McpSuite\Common\Tool;
+use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
 
 final class AppServiceProvider extends ServiceProvider
 {
@@ -23,5 +30,22 @@ final class AppServiceProvider extends ServiceProvider
         $this->app->bind(Fido2Runner::class, Fido2Cli::class);
         // A PIN typed on the lock screen, handed to the key tool once.
         $this->app->singleton(PinHandover::class);
+
+        $this->app->singleton(ServiceState::class, function (): ServiceState {
+            $home = $this->app->make(HomeFolder::class);
+
+            return new ServiceState(
+                $home->path,
+                new ServiceLog($home->in('log', 'securenotes.log')),
+                new CallLog($home->in('log.jsonl')),
+                $this->app->make(CryptoService::class),
+                (int) config('securenotes.idle_lock_seconds'),
+                (int) config('securenotes.unlock_wait_seconds'),
+            );
+        });
+        $this->app->singleton(ServiceDefinition::class, fn (): SecureNotesService => new SecureNotesService(
+            $this->app->make(ServiceState::class),
+            (string) config('app.version'),
+        ));
     }
 }
