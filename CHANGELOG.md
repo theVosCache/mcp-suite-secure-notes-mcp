@@ -31,3 +31,10 @@ versioning.
 - The MCP server (`securenotes mcp`): `targets_list` and `target_use` first (always loaded), then mdvrc's notes and
   project info tools for the picked target (`tools/list_changed`), `securenotes_info`; the pick is sent again after
   the service restarts. Its skill (`skill:show`, `skill:install`) names every tool (phase 5).
+- The container TUI (`securenotes project <name>`, `securenotes space <name>`): its lock screen unlocks through the
+  sealed handover (password, recovery key or security key); tabs Overview, Notes (new, edit text, title/folder/summary,
+  delete), Spaces (unlock a linked space), Review (approve, revert) and Project info (text, long text, lists). Esc locks
+  the container in the service, quitting closes its connection; an AI call waiting on it rings (phase 6).
+- The dashboard (`securenotes dashboard`): the keyring's screen lock, projects and spaces (new, rename, links, read or
+  write, delete with the name typed, open a container TUI in tmux, iTerm2 or this terminal), templates (new, copy,
+  delete) and the keyring (make it, change its password) (phase 6).

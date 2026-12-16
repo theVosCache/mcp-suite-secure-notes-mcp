@@ -8,8 +8,9 @@ process per container (section 8).
 
 Status: **designed and implemented by one developer with an AI assistant. It has not been reviewed by an independent
 security expert.** A review after the build is planned (decision 17 of `docs/plan/secure_notes.md` in the workspace).
-Built so far: phases 1 to 5 of the build plan (the crypto, the service, containers, links, unlocking, the notes,
-review and project info in the service, and the MCP server). The TUIs and access tokens come in later phases.
+Built so far: phases 1 to 6 of the build plan (the crypto, the service, containers, links, unlocking, the notes,
+review and project info in the service, the MCP server, the dashboard and the container TUIs). Access tokens come in
+phase 7.
 
 Code to read alongside this page: `app/Crypto/CryptoService.php`, `app/Vault/*`, `app/Keyring/*`,
 `app/Containers/*`, `app/Unlock/*`, `app/Handover/*`, `app/Service/*`, `app/Client/*`.
@@ -205,6 +206,13 @@ exact duplicates) and is refused, not stored, when one matches; the patterns cat
 changes are preview, then save: the confirmation lives in the service's memory as hashes only, bound to the method,
 the client name, the change and the info it was based on, works once and expires after 10 minutes. Events carry ids
 and kinds only, never note text.
+
+**The TUIs** (phase 6): a container TUI asks for the password on its own lock screen, unlocks in its process and
+hands over only seals (above); what was typed is overwritten with `sodium_memzero` and the form cleared right after.
+Esc locks the container in the service; quitting, a killed terminal or a closed window ends its connection, which
+locks it. The dashboard's lock is a screen lock, as in mdvrc: it checks the keyring credentials on a copy of
+`keyring.json` (unlocked and wiped at once) and holds nothing. Opening a container TUI from the dashboard starts a new
+process (`securenotes <kind> <slug>`, with the home folder on its command line, no secrets).
 
 **The MCP server** (`securenotes mcp`, one per AI session, phase 5) is a thin client of kind `mcp`: every tool is one
 service call, it never reads a file in the home, holds no key, and writes nothing but the protocol to stdout. It keeps

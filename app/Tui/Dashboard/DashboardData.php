@@ -1,0 +1,50 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tui\Dashboard;
+
+use App\Tui\ScreenData;
+
+/**
+ * What the dashboard shows, through the service: the keyring (whether there is one, its policy), the projects and
+ * spaces with their links and whether each is unlocked and open in a TUI, and the templates. It holds no keys.
+ */
+final class DashboardData extends ScreenData
+{
+    /** @var array<string, mixed>|null keyring.get's keyring */
+    public ?array $keyring = null;
+
+    public string $policy = '';
+
+    /** @var list<array<string, mixed>> container.list */
+    public array $containers = [];
+
+    /** @var list<array<string, mixed>> template.list */
+    public array $templates = [];
+
+    protected function load(): void
+    {
+        $this->keyring = $this->backend->call('keyring.get')['keyring'];
+        $status = $this->backend->call('status');
+        $this->policy = (string) ($status['keyring']['policy'] ?? '');
+        $this->containers = $this->backend->call('container.list')['containers'];
+        $this->templates = $this->backend->call('template.list')['templates'];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function projects(): array
+    {
+        return array_values(array_filter($this->containers, fn (array $container): bool => $container['kind'] === 'project'));
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function spaces(): array
+    {
+        return array_values(array_filter($this->containers, fn (array $container): bool => $container['kind'] === 'space'));
+    }
+}

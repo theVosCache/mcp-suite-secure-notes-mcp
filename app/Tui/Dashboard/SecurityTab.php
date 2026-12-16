@@ -1,0 +1,126 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tui\Dashboard;
+
+use App\Client\KeyringEditor;
+use App\Exceptions\HardwareKeyUnavailable;
+use App\Exceptions\InvalidCredentials;
+use App\Exceptions\KeyringUnavailable;
+use App\Tui\ListTab;
+use App\Unlock\UnlockCredentials;
+use InvalidArgumentException;
+use RuntimeException;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
+use TheVosCache\McpSuite\Tui\Form;
+
+/**
+ * The keyring: make it (c), or change its password (p). The work runs in this process on a copy of the keyring;
+ * the service gets only the new records. Security keys are added with the CLI for now.
+ */
+final class SecurityTab extends ListTab
+{
+    public function __construct(private readonly DashboardData $dashboard)
+    {
+        parent::__construct($dashboard);
+    }
+
+    public function title(): string
+    {
+        return 'Security';
+    }
+
+    protected function listTitle(): string
+    {
+        return 'Keyring';
+    }
+
+    protected function detailTitle(): string
+    {
+        return 'Keyring';
+    }
+
+    protected function items(): array
+    {
+        return [$this->dashboard->keyring === null ? 'No keyring yet' : 'Keyring ('.$this->dashboard->policy.')'];
+    }
+
+    protected function detail(): string
+    {
+        return $this->dashboard->keyring === null
+            ? "There is no keyring yet. c makes one: one password for every project and space on it.\nA recovery key is shown once."
+            : "Unlocks with: {$this->dashboard->policy}.\np changes the password (no project or space is touched).";
+    }
+
+    protected function keys(): string
+    {
+        return $this->dashboard->keyring === null ? 'c make the keyring · Tab next tab' : 'p change the password · Tab next tab';
+    }
+
+    protected function key(string $char): void
+    {
+        $editor = new KeyringEditor($this->dashboard->backend);
+        match (true) {
+            $char === 'c' && $this->dashboard->keyring === null => $this->openForm(
+                (new Form('Make the keyring', 'At least 8 characters. The recovery key is shown once.'))->secret('password', 'Password')->secret('again', 'Once more'),
+                function (Form $form) use ($editor): bool {
+                    [$password, $again] = [$form->value('password'), $form->value('again')];
+                    $form->clearSecrets();
+                    if ($password !== $again) {
+                        $this->dashboard->message->set('The two passwords differ.', true);
+
+                        return false;
+                    }
+                    try {
+                        $recovery = $editor->create($password);
+                    } catch (InvalidArgumentException|RuntimeException|ServiceError $problem) {
+                        $this->dashboard->message->set($problem->getMessage(), true);
+
+                        return false;
+                    } finally {
+                        sodium_memzero($password);
+                        sodium_memzero($again);
+                    }
+                    $this->dashboard->reload();
+                    $this->ask('Recovery key', "Write this recovery key down now; it is shown only once:\n\n{$recovery}", 'Done', fn () => null);
+
+                    return true;
+                },
+            ),
+            $char === 'p' && $this->dashboard->keyring !== null => $this->openForm(
+                (new Form('Change the keyring password', 'The current password or the recovery key, then the new one twice.'))
+                    ->secret('current', 'Current')->secret('password', 'New password')->secret('again', 'Once more'),
+                function (Form $form) use ($editor): bool {
+                    [$current, $password, $again] = [$form->value('current'), $form->value('password'), $form->value('again')];
+                    $form->clearSecrets();
+                    if ($password !== $again) {
+                        $this->dashboard->message->set('The two new passwords differ.', true);
+
+                        return false;
+                    }
+                    try {
+                        $editor->changePassword(UnlockCredentials::typed($current), $password);
+                    } catch (InvalidCredentials) {
+                        $this->dashboard->message->set('The current password is not right.', true);
+
+                        return false;
+                    } catch (InvalidArgumentException|KeyringUnavailable|HardwareKeyUnavailable|RuntimeException|ServiceError $problem) {
+                        $this->dashboard->message->set($problem->getMessage(), true);
+
+                        return false;
+                    } finally {
+                        sodium_memzero($current);
+                        sodium_memzero($password);
+                        sodium_memzero($again);
+                    }
+                    $this->dashboard->message->set('The keyring password is changed.');
+                    $this->dashboard->reload();
+
+                    return true;
+                },
+            ),
+            default => null,
+        };
+    }
+}

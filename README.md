@@ -18,6 +18,14 @@ securenotes setup
 
 Updates: `securenotes self-update`.
 
+## Use it yourself
+
+```bash
+securenotes keyring:create        # one password for every project and space on the keyring
+securenotes dashboard             # projects, spaces, links, templates, the keyring
+securenotes project acme          # unlock a project and work in its notes; quitting locks it
+```
+
 ## Use it from Claude Code
 
 Register the MCP server (each Claude session runs its own `securenotes mcp`; the first call starts the service):
