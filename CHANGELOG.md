@@ -5,6 +5,8 @@ versioning.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-16
+
 ### Added
 - The Laravel Zero app on the mcp-suite packages: setup, build, self-update, the service's `serve` and `stop`
   (phase 1).
