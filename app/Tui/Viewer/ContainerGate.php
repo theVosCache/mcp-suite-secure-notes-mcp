@@ -37,9 +37,21 @@ final class ContainerGate implements LockGate
         $this->form = $this->newForm();
     }
 
+    /**
+     * Something to lock: the container itself, or (a plain project) an encrypted linked space this TUI has open.
+     */
     public function isProtected(): bool
     {
-        return $this->data->isEncrypted();
+        if ($this->data->isEncrypted()) {
+            return true;
+        }
+        foreach ($this->data->spaces() as $space) {
+            if (($space['config']['protection'] ?? 'none') !== 'none' && ! $space['locked']) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function isLocked(): bool
@@ -59,9 +71,13 @@ final class ContainerGate implements LockGate
         $this->data->tick();
     }
 
+    /**
+     * A plain project stays open when it locks: only the spaces it held are let go (a space another TUI holds stays
+     * unlocked there).
+     */
     public function partlyLocked(): string
     {
-        return '';
+        return 'The linked spaces this screen had open were let go.';
     }
 
     public function isBusy(): bool

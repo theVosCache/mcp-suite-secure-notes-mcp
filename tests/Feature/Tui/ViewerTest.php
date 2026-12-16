@@ -6,6 +6,7 @@ use App\Client\KeyringEditor;
 use App\Client\OwnRecords;
 use App\Tui\Viewer\ViewerData;
 use App\Tui\Viewer\ViewerScreen;
+use App\Unlock\UnlockCredentials;
 use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\KeyCode;
 use PhpTui\Term\KeyModifiers;
@@ -165,4 +166,36 @@ it('unlocks a linked space with its own password from the Spaces tab', function 
     $viewer->tick();
 
     expect(containerLocked($this, 'vault'))->toBeFalse();
+});
+
+it('refuses a title, folder and summary change based on an older version, instead of overwriting', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    $note = $data->act('notes.create', ['title' => 'Plan', 'summary' => 'Old summary.', 'body' => 'x'])['note'];
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, 't');
+
+    $data->act('notes.update', ['id' => $note['id'], 'summary' => 'Newer summary.', 'expected_updated_at' => $note['updated_at']]);
+    $viewer->tick();
+    $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+    $viewer->tick();
+
+    expect($data->backend->call('notes.get', ['id' => $note['id']])['note']['summary'])->toBe('Newer summary.');
+});
+
+it('lets Esc release the encrypted spaces a plain project holds, and keeps the project open', function (): void {
+    $this->cli->call('container.create', ['name' => 'Open', 'kind' => 'project', 'protection' => 'none']);
+    $this->cli->call('container.link', ['project' => 'open', 'space' => 'team']);
+    [$viewer, $data] = viewerOf($this, 'project', 'open');
+    expect($viewer->showsLockScreen())->toBeFalse();
+
+    $data->unlocker->unlockSpace('team', UnlockCredentials::typed('keyring password'));
+    $data->reload();
+    $viewer->tick();
+    expect(containerLocked($this, 'team'))->toBeFalse();
+
+    Keys::press($viewer, KeyCode::Esc);
+    expect(containerLocked($this, 'team'))->toBeTrue()
+        ->and($viewer->showsLockScreen())->toBeFalse();
 });

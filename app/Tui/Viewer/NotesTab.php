@@ -89,24 +89,41 @@ final class NotesTab extends ViewerListTab
                 },
             ),
             'e' => $entry === null ? null : $this->editText($entry),
-            't' => $entry === null ? null : $this->openForm(
-                (new Form("Change {$entry['path']}", 'An empty folder moves it out of its folder.'))
-                    ->text('title', 'Title', (string) ($this->note()['title'] ?? ''))
-                    ->text('folder', 'Folder', (string) ($this->note()['folder'] ?? ''))
-                    ->text('summary', 'Summary', (string) ($this->note()['summary'] ?? '')),
-                fn (Form $form): bool => $this->change('notes.update', [
-                    ...$this->ref($entry),
-                    'title' => trim($form->value('title')),
-                    'folder' => trim($form->value('folder')),
-                    'summary' => trim($form->value('summary')),
-                    'expected_updated_at' => $this->note()['updated_at'] ?? null,
-                ], 'Changed it.'),
-            ),
+            't' => $entry === null ? null : $this->editFields($entry),
             'd' => $entry === null ? null : $this->ask('Delete note', "Delete {$entry['path']}? This cannot be undone.", 'Delete', function () use ($entry): void {
                 $this->data->act('notes.delete', $this->ref($entry), "Deleted {$entry['path']}.");
             }),
             default => null,
         };
+    }
+
+    /**
+     * The note's title, folder and summary, against the version read now: a change someone made while the form was
+     * open is refused (conflict), not overwritten.
+     *
+     * @param  array<string, mixed>  $entry
+     */
+    private function editFields(array $entry): void
+    {
+        $note = $this->note();
+        if ($note === null) {
+            return;
+        }
+        $ref = $this->ref($entry);
+        $version = $note['updated_at'] ?? null;
+        $this->openForm(
+            (new Form("Change {$entry['path']}", 'An empty folder moves it out of its folder.'))
+                ->text('title', 'Title', (string) ($note['title'] ?? ''))
+                ->text('folder', 'Folder', (string) ($note['folder'] ?? ''))
+                ->text('summary', 'Summary', (string) ($note['summary'] ?? '')),
+            fn (Form $form): bool => $this->change('notes.update', [
+                ...$ref,
+                'title' => trim($form->value('title')),
+                'folder' => trim($form->value('folder')),
+                'summary' => trim($form->value('summary')),
+                'expected_updated_at' => $version,
+            ], 'Changed it.'),
+        );
     }
 
     /**

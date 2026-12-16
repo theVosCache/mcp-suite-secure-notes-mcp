@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tui\Viewer;
 
 use App\Client\Unlocker;
+use App\Tui\ApiBackend;
 use App\Tui\Backend;
 use App\Tui\ScreenData;
 use TheVosCache\McpSuite\Tui\Notifier;
@@ -97,6 +98,15 @@ final class ViewerData extends ScreenData
     protected function onEvents(array $events): void
     {
         foreach ($events as $event) {
+            if ($event['event'] === ApiBackend::CONNECTION_LOST) {
+                // Whatever was unlocked may be gone: show nothing protected until the service says again (the next
+                // load opens the container on the new connection).
+                $this->opened['container']['locked'] = true;
+                $this->index = [];
+                $this->review = [];
+                $this->info = [];
+                $this->message->set('The connection to the service was lost; opening it again.', true);
+            }
             if ($event['event'] === 'call.held') {
                 $data = $event['data'];
                 $line = "{$data['client']} waits on {$data['kind']} {$data['slug']} ({$data['method']}): unlock it to let it in.";

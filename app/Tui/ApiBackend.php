@@ -13,9 +13,21 @@ use Throwable;
  */
 final class ApiBackend implements Backend
 {
+    /** An event a screen gets when its connection was lost (and made again): what it showed may be stale. */
+    public const string CONNECTION_LOST = 'connection.lost';
+
     private bool $subscribed = false;
 
-    public function __construct(private readonly ServiceClient $client) {}
+    private bool $lost = false;
+
+    public function __construct(private readonly ServiceClient $client)
+    {
+        // A new connection (the service restarted, or the socket broke) has no subscription and no opened container.
+        $client->onReconnect(function (): void {
+            $this->lost = true;
+            $this->subscribed = false;
+        });
+    }
 
     public function call(string $method, array $params = []): array
     {
@@ -33,7 +45,14 @@ final class ApiBackend implements Backend
                 $events[] = $event;
             }
         } catch (Throwable) {
-            $this->subscribed = false; // the service restarted: subscribe again on the next call
+            // The socket is gone: the screen hears of it now, and subscribes and opens again on the next call.
+            $this->lost = true;
+            $this->subscribed = false;
+            $this->client->close();
+        }
+        if ($this->lost) {
+            $this->lost = false;
+            $events[] = ['event' => self::CONNECTION_LOST, 'data' => []];
         }
 
         return $events;
