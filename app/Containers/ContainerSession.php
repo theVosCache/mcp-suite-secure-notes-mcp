@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Containers;
 
 use App\Data\ContainerConfig;
+use App\Vault\EncryptedVault;
 use App\Vault\LockedVault;
 use App\Vault\Vault;
 
@@ -60,9 +61,12 @@ final class ContainerSession
      */
     public function replace(ContainerConfig $config, Vault $vault, ?string $masterKey): void
     {
-        $old = $this->masterKey;
-        if ($old !== null && $old !== $masterKey) {
-            sodium_memzero($old);
+        if ($this->vault !== $vault && $this->vault instanceof EncryptedVault) {
+            $this->vault->wipe();
+        }
+
+        if ($this->masterKey !== null && $this->masterKey !== $masterKey) {
+            sodium_memzero($this->masterKey);
         }
 
         $this->config = $config;
@@ -92,23 +96,29 @@ final class ContainerSession
      */
     public function lock(): void
     {
-        if (! $this->isEncrypted()) {
-            return;
+        if ($this->isEncrypted()) {
+            $this->close();
         }
-
-        $this->close();
-        $this->vault = new LockedVault;
-        $this->locked = true;
     }
 
     /**
-     * Forget the key.
+     * Forget every key: the session's and its vault's copy. An encrypted session is locked afterwards and refuses
+     * everything; a plain one has no key and stays as it was.
      */
     public function close(): void
     {
+        if ($this->vault instanceof EncryptedVault) {
+            $this->vault->wipe();
+        }
+
         if ($this->masterKey !== null) {
             sodium_memzero($this->masterKey);
             $this->masterKey = null;
+        }
+
+        if ($this->isEncrypted()) {
+            $this->vault = new LockedVault;
+            $this->locked = true;
         }
     }
 }

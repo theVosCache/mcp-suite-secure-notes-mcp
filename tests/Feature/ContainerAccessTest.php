@@ -104,3 +104,33 @@ it('refuses a project sealed to another keyring', function () {
 
     expect(fn () => $this->open->execute($config, UnlockCredentials::typed('correct horse')))->toThrow(KeyringUnavailable::class, 'another keyring');
 });
+
+it('closes a session so that neither it nor its old vault can decrypt anything', function () {
+    $config = app(CreateContainer::class)->execute('Closing', ContainerKind::Project, Protection::Own, password: 'own password')['config'];
+    $session = app(OpenContainer::class)->execute($config, UnlockCredentials::typed('own password'));
+    $id = ItemId::generate();
+    $session->vault()->write($id, 'secret note');
+    $vault = $session->vault();
+
+    $session->close();
+
+    expect($session->isLocked())->toBeTrue()
+        ->and($session->masterKey())->toBeNull()
+        ->and(fn () => $session->vault()->read($id))->toThrow(SessionLocked::class)
+        ->and(fn () => $vault->read($id))->toThrow(SessionLocked::class)
+        ->and(fn () => $vault->write($id, 'more'))->toThrow(SessionLocked::class)
+        ->and(app(OpenContainer::class)->execute($config, UnlockCredentials::typed('own password'))->vault()->read($id))->toBe('secret note');
+});
+
+it('wipes the old vault when locking, so a kept reference to it refuses too', function () {
+    $config = app(CreateContainer::class)->execute('Locking', ContainerKind::Project, Protection::Own, password: 'own password')['config'];
+    $session = app(OpenContainer::class)->execute($config, UnlockCredentials::typed('own password'));
+    $id = ItemId::generate();
+    $session->vault()->write($id, 'secret note');
+    $vault = $session->vault();
+
+    $session->lock();
+
+    expect($session->isLocked())->toBeTrue()
+        ->and(fn () => $vault->read($id))->toThrow(SessionLocked::class);
+});

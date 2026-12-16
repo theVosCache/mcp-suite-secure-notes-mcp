@@ -6,23 +6,45 @@ namespace App\Vault;
 
 use App\Crypto\CryptoService;
 use App\Exceptions\DecryptionFailed;
+use App\Exceptions\SessionLocked;
 use TheVosCache\McpSuite\Common\Support\AtomicFile;
 
 /**
  * Same layout as PlainVault, but each file is "SNV1" + nonce + ciphertext. The item id is
  * authenticated data, so a file copied under another id fails to decrypt.
+ *
+ * It keeps its own copy of the master key (PHP copies a string when another holder wipes its own), so locking or
+ * closing a session wipes this copy too (wipe()); after that it refuses everything.
  */
-final readonly class EncryptedVault implements Vault
+final class EncryptedVault implements Vault
 {
     use StoresItemFiles;
 
     private const string MAGIC = 'SNV1';
 
+    private ?string $key;
+
     public function __construct(
-        private string $directory,
-        private string $key,
-        private CryptoService $crypto,
-    ) {}
+        private readonly string $directory,
+        string $key,
+        private readonly CryptoService $crypto,
+    ) {
+        $this->key = $key;
+    }
+
+    /**
+     * Overwrite this vault's copy of the key; every read and write is refused after it.
+     */
+    public function wipe(): void
+    {
+        $this->crypto->wipe($this->key);
+        $this->key = null;
+    }
+
+    public function isWiped(): bool
+    {
+        return $this->key === null;
+    }
 
     public function read(string $id): ?string
     {
@@ -38,13 +60,18 @@ final readonly class EncryptedVault implements Vault
             throw DecryptionFailed::make();
         }
 
-        return $this->crypto->decrypt(substr($contents, strlen(self::MAGIC)), $this->key, $id);
+        return $this->crypto->decrypt(substr($contents, strlen(self::MAGIC)), $this->key(), $id);
     }
 
     public function write(string $id, string $content): void
     {
         ItemId::assertValid($id);
 
-        AtomicFile::write($this->path($id), self::MAGIC.$this->crypto->encrypt($content, $this->key, $id));
+        AtomicFile::write($this->path($id), self::MAGIC.$this->crypto->encrypt($content, $this->key(), $id));
+    }
+
+    private function key(): string
+    {
+        return $this->key ?? throw SessionLocked::make();
     }
 }
