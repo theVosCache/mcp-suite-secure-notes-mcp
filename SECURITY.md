@@ -8,8 +8,8 @@ process per container (section 8).
 
 Status: **designed and implemented by one developer with an AI assistant. It has not been reviewed by an independent
 security expert.** A review after the build is planned (decision 17 of `docs/plan/secure_notes.md` in the workspace).
-Built so far: phases 1 to 3 of the build plan (the crypto, the service, containers, links and unlocking). Notes,
-the MCP server, the TUIs and access tokens come in later phases; sections that depend on them say so.
+Built so far: phases 1 to 4 of the build plan (the crypto, the service, containers, links, unlocking, and the notes,
+review and project info in the service). The MCP server, the TUIs and access tokens come in later phases.
 
 Code to read alongside this page: `app/Crypto/CryptoService.php`, `app/Vault/*`, `app/Keyring/*`,
 `app/Containers/*`, `app/Unlock/*`, `app/Handover/*`, `app/Service/*`, `app/Client/*`.
@@ -195,6 +195,16 @@ only while linked.
 **Held calls**: an AI call on a locked container waits up to `SECURENOTES_UNLOCK_WAIT_SECONDS` (default 50) while a
 TUI that can unlock it is open, and the service sends `call.held` so that TUI can ring and say which client waits;
 unlocked in time, the call runs, else it is answered `locked`. With no such TUI open, it is answered `locked` at once.
+
+**Notes in the service** (phase 4): every notes call runs in the service on the unlocked session. An AI session first
+picks its project or space (`session.use`, decision 8); it reads the project's linked spaces that are unlocked and
+writes one only with a write link, checked on every call with the link as it is then. What an AI writes through a
+project is stored as unreviewed (inside the encrypted note) until the user approves it in the project's TUI; an AI's
+delete of a reviewed note only asks. Every AI write passes the fixed checks (`NoteChecks`: secrets, steering text,
+exact duplicates) and is refused, not stored, when one matches; the patterns catch common shapes only. Project info
+changes are preview, then save: the confirmation lives in the service's memory as hashes only, bound to the method,
+the client name, the change and the info it was based on, works once and expires after 10 minutes. Events carry ids
+and kinds only, never note text.
 
 **Client kinds** decide what each client may call (`app/Service/SecureNotesService.php`): an `mcp` client (an AI) can
 never call the keyring, container changes, `unlock` or `lock`; only a TUI (`viewer`) can open and unlock; the CLI and

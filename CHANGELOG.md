@@ -22,3 +22,9 @@ versioning.
   no password crosses the socket (phase 3).
 - CLI: `keyring:create`, `keyring:password`, `project:create`, `space:create`, `link`, `lock`, `status` (phase 3).
 - `log.jsonl`, a lasting log of AI calls without arguments or results, and `SECURITY.md` for this tool (phase 3).
+- Notes from mdvrc in the service: markdown and table notes, folders, the notes index, `expectedUpdatedAt` conflicts,
+  the fixed checks on every AI write (error `check`), the review of what an AI writes through a project
+  (`review.list`, `approve`, `revert`), project templates with the three defaults (`template.*`, applied on
+  `project:create --template=`), and the project info with preview, then save (phase 4).
+- `session.use`: an AI session picks its project or space; the notes methods work on that target and its linked
+  spaces, writing a linked space only through a write link (phase 4).

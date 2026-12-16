@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Crypto\CryptoService;
+use App\Notes\ChangeConfirmations;
 use App\SecureNotes;
 use App\Service\SecureNotesService;
 use App\Service\ServiceState;
@@ -43,6 +44,8 @@ final class AppServiceProvider extends ServiceProvider
                 (int) config('securenotes.unlock_wait_seconds'),
             );
         });
+        // Preview tokens of project_info.update: in the service's memory only, hashes only.
+        $this->app->singleton(ChangeConfirmations::class);
         $this->app->singleton(ServiceDefinition::class, fn (): SecureNotesService => new SecureNotesService(
             $this->app->make(ServiceState::class),
             (string) config('app.version'),
