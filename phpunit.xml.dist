@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="./vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="vendor/autoload.php"
+         colors="true"
+>
+    <testsuites>
+        <testsuite name="Feature">
+            <directory>./tests/Feature</directory>
+        </testsuite>
+        <testsuite name="Unit">
+            <directory>./tests/Unit</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <!-- Tests run as if setup succeeded; the setup tests turn it off. Child processes inherit it. -->
+        <env name="SECURENOTES_SETUP_EXECUTED" value="true" force="true"/>
+        <env name="SECURENOTES_TIMEZONE" value="UTC" force="true"/>
+        <!-- A cheap Argon2id, so tests that make passwords stay fast. -->
+        <env name="SECURENOTES_KDF_OPS" value="1" force="true"/>
+        <env name="SECURENOTES_KDF_MEM" value="8192" force="true"/>
+    </php>
+    <source>
+        <include>
+            <directory>./app</directory>
+        </include>
+    </source>
+</phpunit>

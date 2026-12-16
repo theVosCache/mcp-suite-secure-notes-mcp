@@ -1,0 +1,10 @@
+/vendor
+/.idea
+/.vscode
+.phpunit.result.cache
+.phpunit.cache
+.env
+/storage
+/builds/*
+!/builds/.build-number
+.DS_Store

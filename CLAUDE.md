@@ -1,0 +1,41 @@
+# CLAUDE.md
+
+## What this is
+SecureNotesMcp (`securenotes`, `thevoscache/mcp-suite-secure-notes-mcp`): encrypted notes in projects and spaces (a
+keyring, vaults per container, links between projects and spaces), with an MCP server, a dashboard, a TUI per project
+or space and a CLI on one service. The notes side of mdvrc-v2 (`~/project/mdv/mdvrc-v2`, read-only reference) as a
+tool of its own. A sub-project of the mcp-suite workspace (`../../`, `theVosCache/mcp-suite-workspace`). Read its
+design `../../docs/plan/secure_notes.md` (the user's decisions) and its build plan `../../docs/build_plan/secure_notes/`
+(phases, start requirements, validation points; the service API in `service_api_v1.md`) before working here. The
+suite's rules are in `../../docs/code_standards.md` and `../../docs/design_choices.md`.
+
+## Working rules (from the user)
+- Commit and push only when asked. Conventional Commit messages.
+- One branch per build plan phase, off `master`, with a pull request into `master`; merged only after Codex approved
+  it on the local aibus bus.
+- Short, plain answers. Say what was verified and what was not.
+- No secrets in config files, docs, logs, answers or events. No password, recovery key or key in an answer, an event,
+  a log line or a test's output; no note text in an event or a log line.
+- The stdout of `securenotes mcp` is the MCP protocol: nothing else is written there. Tool arguments and results are
+  never logged.
+- Tests never use a real hardware key (a fake FIDO2 runner), never reach the network (`Http::preventStrayRequests()`),
+  and run in a temporary home with a cheap KDF.
+
+## Commands
+- `./vendor/bin/pest` and `composer check` (Pint, Larastan level 8, Rector dry-run) must pass before anything is
+  reported as done. CI runs both on PHP 8.3, 8.4 and 8.5.
+- `./vendor/bin/pint` formats; `./vendor/bin/rector` applies Rector's changes (never in CI).
+- `php securenotes build` builds the PHAR; commit `builds/.build-number`.
+- A checkout's `php securenotes setup` writes the checkout's own `.env`; tests run setup in-process.
+
+## Conventions
+- PHP 8.3 to 8.5: `config.platform.php` is 8.3.0; no 8.4-only language features. `declare(strict_types=1)` in every
+  file (a test checks it). Classes are `final` unless they are meant to be extended.
+- `laravel/mcp` is the only MCP library; what it lacks is added on top of it.
+- Shared parts come from the packages (`thevoscache/mcp-suite-common`, `-service`, `-tui`), never copied. Their
+  providers are listed in `config/app.php`. The crypto (keyring, vaults, FIDO2) belongs to this tool.
+- All cryptography through libsodium, in one short class; nothing implemented by hand.
+- No launchd agent: the first command or MCP call starts the service (`ServiceClient`), and it keeps running.
+- Tests: every test gets its own home (`$this->home`, `SECURENOTES_HOME`, under `/tmp` so socket paths stay
+  short); setup counts as done and the KDF is cheap (`phpunit.xml.dist`). Real processes through
+  `Tests\Support\Processes`. Every service API method has a test through a real socket.
