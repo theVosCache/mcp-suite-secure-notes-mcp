@@ -17,3 +17,23 @@ securenotes setup
 ```
 
 Updates: `securenotes self-update`.
+
+## Use it from Claude Code
+
+Register the MCP server (each Claude session runs its own `securenotes mcp`; the first call starts the service):
+
+```bash
+claude mcp add securenotes -- securenotes mcp
+securenotes skill:install
+```
+
+Or add it behind the mcp-gateway as a stdio upstream:
+
+```bash
+mcp-gateway server:add securenotes --stdio=securenotes --arg=mcp
+```
+
+Through the gateway its tool cache shows the three pick tools (`targets_list`, `target_use`, `securenotes_info`); the
+notes tools are listed once a session picks a project or space.
+
+An AI reaches a locked project or space only while you have it open and unlocked in its TUI.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Crypto\CryptoService;
+use App\Mcp\McpSession;
 use App\Notes\ChangeConfirmations;
 use App\SecureNotes;
 use App\Service\SecureNotesService;
@@ -44,6 +45,8 @@ final class AppServiceProvider extends ServiceProvider
                 (int) config('securenotes.unlock_wait_seconds'),
             );
         });
+        // One `securenotes mcp` process is one AI session.
+        $this->app->singleton(McpSession::class);
         // Preview tokens of project_info.update: in the service's memory only, hashes only.
         $this->app->singleton(ChangeConfirmations::class);
         $this->app->singleton(ServiceDefinition::class, fn (): SecureNotesService => new SecureNotesService(

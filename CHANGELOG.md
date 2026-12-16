@@ -28,3 +28,6 @@ versioning.
   `project:create --template=`), and the project info with preview, then save (phase 4).
 - `session.use`: an AI session picks its project or space; the notes methods work on that target and its linked
   spaces, writing a linked space only through a write link (phase 4).
+- The MCP server (`securenotes mcp`): `targets_list` and `target_use` first (always loaded), then mdvrc's notes and
+  project info tools for the picked target (`tools/list_changed`), `securenotes_info`; the pick is sent again after
+  the service restarts. Its skill (`skill:show`, `skill:install`) names every tool (phase 5).

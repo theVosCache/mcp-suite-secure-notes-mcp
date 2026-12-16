@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Mcp;
+
+use App\Mcp\Tools\NotesCreate;
+use App\Mcp\Tools\NotesDelete;
+use App\Mcp\Tools\NotesGet;
+use App\Mcp\Tools\NotesIndex;
+use App\Mcp\Tools\NotesList;
+use App\Mcp\Tools\NotesRowsAdd;
+use App\Mcp\Tools\NotesRowsDelete;
+use App\Mcp\Tools\NotesRowUpdate;
+use App\Mcp\Tools\NotesUpdate;
+use App\Mcp\Tools\ProjectInfo;
+use App\Mcp\Tools\ProjectInfoUpdate;
+use App\Mcp\Tools\SecureNotesInfo;
+use App\Mcp\Tools\TargetsList;
+use App\Mcp\Tools\TargetUse;
+use Laravel\Mcp\Enums\MetaKey;
+use Laravel\Mcp\Server;
+use Laravel\Mcp\Server\ServerContext;
+use Laravel\Mcp\Transport\JsonRpcRequest;
+
+/**
+ * securenotes's MCP server, one per AI session (`securenotes mcp`). It starts with the pick tools; after target_use it
+ * lists the notes tools too and tells the client (tools/list_changed). Every tool is one call to the service, which
+ * the first call starts when it is not running. This process never holds a key.
+ */
+final class NotesMcpServer extends Server
+{
+    public const array TOOLS = [
+        TargetsList::class,
+        TargetUse::class,
+        SecureNotesInfo::class,
+        NotesIndex::class,
+        NotesList::class,
+        NotesGet::class,
+        NotesCreate::class,
+        NotesUpdate::class,
+        NotesDelete::class,
+        NotesRowsAdd::class,
+        NotesRowUpdate::class,
+        NotesRowsDelete::class,
+        ProjectInfo::class,
+        ProjectInfoUpdate::class,
+    ];
+
+    protected string $name = 'securenotes';
+
+    protected string $instructions = <<<'MARKDOWN'
+        securenotes is the user's encrypted notes: projects hold what is specific to one customer or project; spaces hold
+        shared knowledge (coding standards, decisions, how-tos) that projects link to, read-only or writable.
+
+        Pick a project or space first with `target_use` (`targets_list` shows them; ask the user which one when it is
+        not clear). The notes tools then work on it, and for a project also on its linked spaces (`space`). A locked
+        project or space is reached only while the user has it open and unlocked in its TUI
+        (`securenotes project <name>` or `securenotes space <name>`): when a call says it is locked, ask the user to
+        open it; a call may wait up to a minute for the unlock. Never ask for a password or try another way in.
+
+        Start with `notes_index`, fetch what you need with `notes_get`. A note is markdown (`body`) or a table
+        (`format: table` with `columns`); both need a `title` and a `summary` (a TLDR of one or two lines, which is
+        what other AIs read in the index). Change table rows with `notes_rows_add`, `notes_row_update` and
+        `notes_rows_delete`. Suggest a note in the chat before you write it.
+
+        What you write through a project stays unreviewed until the user approves it in the project's TUI, and a
+        delete there only asks for it. `notes_index` marks such notes (`unreviewed`, `written_by`): confirm with the
+        user anything you take from an unreviewed note before you rely on it. Notes with a secret, text that gives
+        instructions to an AI, or an exact copy of another note are refused. A linked space is written only through a
+        write link.
+
+        `project_info` reads the project's info fields. `project_info_update` changes fields in two calls: the first
+        only returns a preview and a `confirmation`. Show the preview to the user and call again with the same
+        `values` and that `confirmation` only after they agree.
+        MARKDOWN;
+
+    protected array $capabilities = [
+        self::CAPABILITY_TOOLS => ['listChanged' => true],
+    ];
+
+    protected array $tools = self::TOOLS;
+
+    protected function boot(): void
+    {
+        $this->version = (string) config('app.version');
+        $this->addMethod('tools/list', SessionListTools::class);
+    }
+
+    /**
+     * Remembers the client's name (from initialize, or the `_meta` of a stateless request; shown, never trusted), and
+     * after an answer tells the client when its tool list changed.
+     */
+    protected function handleMessage(JsonRpcRequest $request, ServerContext $context): void
+    {
+        $session = resolve(McpSession::class);
+        $name = $request->method === 'initialize'
+            ? ($request->params['clientInfo']['name'] ?? null)
+            : ($request->meta()[MetaKey::CLIENT_INFO->value]['name'] ?? null);
+        if (is_string($name) && trim($name) !== '') {
+            $session->client = mb_substr(trim($name), 0, 60);
+        }
+
+        parent::handleMessage($request, $context);
+
+        if ($session->listChanged) {
+            $session->listChanged = false;
+            $this->transport->send((string) json_encode(['jsonrpc' => '2.0', 'method' => 'notifications/tools/list_changed']));
+        }
+    }
+}
