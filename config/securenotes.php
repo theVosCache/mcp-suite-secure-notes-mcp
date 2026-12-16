@@ -11,4 +11,11 @@ return [
         'mem' => (int) env('SECURENOTES_KDF_MEM', SODIUM_CRYPTO_PWHASH_MEMLIMIT_MODERATE),
     ],
 
+    // A container nobody touched (no key press in a TUI that holds it, no AI call on it) for this long is locked
+    // (decision 12); 0 is off.
+    'idle_lock_seconds' => (int) env('SECURENOTES_IDLE_LOCK_SECONDS', 1800),
+
+    // How long a call on a locked container waits for the user to unlock it in its open TUI.
+    'unlock_wait_seconds' => (int) env('SECURENOTES_UNLOCK_WAIT_SECONDS', 50),
+
 ];

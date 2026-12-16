@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Client;
+
+use App\Containers\ContainerKeys;
+use App\Containers\ContainerPaths;
+use App\Containers\Keypairs;
+use App\Crypto\CryptoService;
+use App\Data\ContainerConfig;
+use App\Data\KeyringConfig;
+use App\Enums\Protection;
+use App\Handover\SealedHandover;
+use App\Keyring\Keyring;
+use App\Keyring\KeyringStore;
+use App\Keyring\UnlockedKeyring;
+use App\Unlock\UnlockCredentials;
+use App\Unlock\UnlockService;
+use RuntimeException;
+
+/**
+ * The client half of unlocking (decision 4), for a container TUI: it opens the container in the service (tui.open),
+ * unlocks the keyring or the container's own records here with what the user typed or the security key, seals each
+ * master key to the service's run key, wipes everything, and sends only the seals. Nothing it unlocked stays in
+ * this process.
+ */
+final class Unlocker
+{
+    /** @var array<string, mixed>|null the tui.open answer */
+    private ?array $opened = null;
+
+    public function __construct(private readonly Caller $service) {}
+
+    /**
+     * @return array<string, mixed> the tui.open answer: run key, container, linked spaces
+     */
+    public function open(string $kind, string $slug): array
+    {
+        return $this->opened = $this->service->call('tui.open', ['kind' => $kind, 'slug' => $slug]);
+    }
+
+    /**
+     * Unlock the opened container: a keyring one together with its locked keyring spaces, an own one with its own
+     * credentials. A plain container needs nothing.
+     *
+     * @return list<string> the slugs the service unlocked
+     */
+    public function unlock(UnlockCredentials $credentials): array
+    {
+        $opened = $this->opened();
+        $config = ContainerConfig::fromArray($opened['container']['config']);
+        $targets = [$config];
+        if ($config->protection === Protection::Keyring) {
+            foreach ($opened['spaces'] as $space) {
+                $spaceConfig = ContainerConfig::fromArray($space['config']);
+                if ($space['locked'] && $spaceConfig->protection === Protection::Keyring) {
+                    $targets[] = $spaceConfig;
+                }
+            }
+        }
+
+        return $this->seal($targets, $credentials);
+    }
+
+    /**
+     * Unlock one locked space linked to the opened project with its own password (or the keyring's).
+     *
+     * @return list<string>
+     */
+    public function unlockSpace(string $slug, UnlockCredentials $credentials): array
+    {
+        foreach ($this->opened()['spaces'] as $space) {
+            if ($space['slug'] === $slug) {
+                return $this->seal([ContainerConfig::fromArray($space['config'])], $credentials);
+            }
+        }
+
+        throw new RuntimeException("'{$slug}' is not linked to this project.");
+    }
+
+    /**
+     * @return list<string> what the service wiped
+     */
+    public function lock(): array
+    {
+        return array_values(array_map(strval(...), (array) $this->service->call('lock')['locked']));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function opened(): array
+    {
+        return $this->opened ?? throw new RuntimeException('Open a container first.');
+    }
+
+    /**
+     * @param  list<ContainerConfig>  $targets
+     * @return list<string>
+     */
+    private function seal(array $targets, UnlockCredentials $credentials): array
+    {
+        $runKey = base64_decode((string) ($this->opened()['run_key'] ?? ''), true);
+        throw_if($runKey === false || $runKey === '', RuntimeException::class, 'The service gave no run key.');
+        $keyring = $this->keyringFor($targets, $credentials);
+        $handover = resolve(SealedHandover::class);
+        $crypto = resolve(CryptoService::class);
+        $seals = [];
+        try {
+            foreach ($targets as $target) {
+                if (! $target->isEncrypted()) {
+                    continue;
+                }
+                $masterKey = resolve(ContainerKeys::class)->masterKey($target, $keyring, $target->protection === Protection::Own ? $credentials : null);
+                try {
+                    $seals[$target->id] = $handover->seal((string) $masterKey, $target, $runKey);
+                } finally {
+                    $crypto->wipe($masterKey);
+                }
+            }
+        } finally {
+            $keyring?->wipe();
+        }
+
+        return array_values((array) $this->service->call('unlock', ['seals' => (object) $seals])['unlocked']);
+    }
+
+    /**
+     * @param  list<ContainerConfig>  $targets
+     */
+    private function keyringFor(array $targets, UnlockCredentials $credentials): ?UnlockedKeyring
+    {
+        foreach ($targets as $target) {
+            if ($target->protection === Protection::Keyring) {
+                $current = $this->service->call('keyring.get');
+                throw_unless(is_array($current['keyring']), RuntimeException::class, 'There is no keyring yet.');
+                $store = KeyringStore::inMemory(resolve(ContainerPaths::class), KeyringConfig::fromArray($current['keyring']));
+
+                return (new Keyring($store, resolve(UnlockService::class), resolve(Keypairs::class), resolve(CryptoService::class)))->unlock($credentials);
+            }
+        }
+
+        return null;
+    }
+}
