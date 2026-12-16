@@ -33,6 +33,7 @@ final class SecureNotesService extends ServiceDefinition
         'notes.index', 'notes.list', 'notes.get', 'notes.create', 'notes.update', 'notes.delete',
         'notes.rows.add', 'notes.row.update', 'notes.rows.delete',
         'project_info.get', 'project_info.update',
+        'access.request', 'access.status', 'access.token',
     ];
 
     /** What a container TUI may call. */
@@ -46,7 +47,7 @@ final class SecureNotesService extends ServiceDefinition
     ];
 
     /** What only a TUI (or an AI session, session.use) does: never the CLI or the dashboard. */
-    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'session.use'];
+    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'session.use', 'access.request', 'access.status', 'access.token'];
 
     public function __construct(private readonly ServiceState $state, private readonly string $version) {}
 
@@ -103,6 +104,7 @@ final class SecureNotesService extends ServiceDefinition
             new TuiMethods($this->state),
             new NotesMethods($this->state),
             new TemplateMethods($this->state),
+            new AccessMethods($this->state),
         ];
     }
 
@@ -166,6 +168,7 @@ final class SecureNotesService extends ServiceDefinition
     public function disconnected(Connection $connection, Service $service): void
     {
         (new TuiMethods($this->state))->gone($connection, $service);
+        $this->state->forgetAccessOf($connection->id);
     }
 
     public function client(array $identity, bool $autostart = true): ServiceClient

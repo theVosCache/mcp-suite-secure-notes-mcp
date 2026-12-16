@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace App\Mcp;
 
+use App\Crypto\CryptoService;
 use RuntimeException;
 use TheVosCache\McpSuite\Service\Client\ServiceClient;
 use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
 
 /**
  * The state of one `securenotes mcp` process, which is one AI session: the client's name, the project or space the
  * session picked (none until target_use), and its connection to the service (started when it is not running). After
  * the service restarts, the pick is sent again on the new connection.
+ *
+ * With an approved access token (decision 9) it also holds that token's master keys, in memory only, and sends them
+ * with each notes and project info call for that project; it wipes them when the token ends or the process exits.
  */
 final class McpSession
 {
@@ -25,7 +30,51 @@ final class McpSession
 
     private ?ServiceClient $service = null;
 
-    public function __construct(private readonly ServiceDefinition $definition) {}
+    /** The key pair of a request waiting for the user's approval: the secret half never leaves this process. */
+    private ?string $requestSecret = null;
+
+    private ?string $requestPublic = null;
+
+    /** @var array<string, string|null> the token's master keys by container id (null once wiped) */
+    private array $keys = [];
+
+    private ?string $tokenProject = null;
+
+    private int $tokenUntil = 0;
+
+    public function __construct(private readonly ServiceDefinition $definition, private readonly CryptoService $crypto = new CryptoService) {}
+
+    /**
+     * Ask for access to a project: a new key pair, its public half to the service. Only when the user said so (the
+     * tool says it; the service cannot check it, the user's approval in the dashboard is the gate).
+     *
+     * @return array<string, mixed> the service's answer: the code to show the user
+     */
+    public function requestAccess(string $project, string $duration, string $reason): array
+    {
+        $this->forgetRequest();
+        $pair = $this->crypto->generateKeypair();
+        $this->requestSecret = $pair['secret'];
+        $this->requestPublic = $pair['public'];
+
+        return $this->call('access.request', ['project' => $project, 'duration' => $duration, 'reason' => $reason, 'public_key' => base64_encode($pair['public'])]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function accessStatus(): array
+    {
+        $this->collectToken();
+
+        return [...$this->call('access.status'), 'holding_keys_for' => $this->keys === [] ? null : $this->tokenProject];
+    }
+
+    public function __destruct()
+    {
+        $this->forgetKeys();
+        $this->forgetRequest();
+    }
 
     /**
      * Calls the service as an `mcp` client. A call on a locked container may wait up to the unlock wait.
@@ -46,6 +95,72 @@ final class McpSession
             });
         }
 
-        return $this->service->call($method, $params, 75.0);
+        if ($this->usesKeys($method)) {
+            $this->collectToken();
+            if ($this->keys !== [] && $this->tokenUntil <= time()) {
+                $this->forgetKeys();
+            }
+            if ($this->keys !== [] && $this->target === ['kind' => 'project', 'slug' => $this->tokenProject]) {
+                $params['access_keys'] = array_map(fn (?string $key): string => base64_encode((string) $key), array_filter($this->keys, is_string(...)));
+            }
+        }
+
+        try {
+            return $this->service->call($method, $params, 75.0);
+        } catch (ServiceError $error) {
+            if (isset($params['access_keys']) && $error->errorCode === 'refused' && str_contains($error->getMessage(), 'access token')) {
+                $this->forgetKeys();
+            }
+
+            throw $error;
+        }
+    }
+
+    private function usesKeys(string $method): bool
+    {
+        return str_starts_with($method, 'notes.') || str_starts_with($method, 'project_info.');
+    }
+
+    /**
+     * Once the user approved the request: fetch the seals (the service hands them out once), open them with the
+     * request's secret key, keep the master keys, and wipe the secret key.
+     */
+    private function collectToken(): void
+    {
+        if ($this->requestSecret === null || $this->requestPublic === null || ! $this->service instanceof ServiceClient) {
+            return;
+        }
+        $answer = $this->service->call('access.token');
+        if (($answer['seals'] ?? []) === []) {
+            return;
+        }
+        $this->forgetKeys();
+        foreach ($answer['seals'] as $id => $seal) {
+            $sealed = base64_decode((string) $seal, true);
+            $key = $sealed === false ? null : $this->crypto->unseal($sealed, $this->requestPublic, $this->requestSecret);
+            if ($key !== null) {
+                $this->keys[(string) $id] = $key;
+            }
+        }
+        $this->tokenProject = (string) $answer['project'];
+        $this->tokenUntil = (int) strtotime((string) $answer['until']);
+        $this->forgetRequest();
+    }
+
+    private function forgetKeys(): void
+    {
+        foreach (array_keys($this->keys) as $id) {
+            $this->crypto->wipe($this->keys[$id]);
+        }
+        $this->keys = [];
+        $this->tokenProject = null;
+        $this->tokenUntil = 0;
+    }
+
+    private function forgetRequest(): void
+    {
+        $this->crypto->wipe($this->requestSecret);
+        $this->requestSecret = null;
+        $this->requestPublic = null;
     }
 }

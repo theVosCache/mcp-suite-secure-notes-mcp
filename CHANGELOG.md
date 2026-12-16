@@ -38,3 +38,8 @@ versioning.
 - The dashboard (`securenotes dashboard`): the keyring's screen lock, projects and spaces (new, rename, links, read or
   write, delete with the name typed, open a container TUI in tmux, iTerm2 or this terminal), templates (new, copy,
   delete) and the keyring (make it, change its password) (phase 6).
+- Access tokens on mdvrc's model (decision 9): `access_request` and `access_status` for an AI (only when the user says
+  so), approval in the dashboard's Access tab (seals made there, nothing kept), deny and revoke; the MCP process holds
+  the keys and sends them with each call, which the service uses for that call only (the project read-only, spaces by
+  their link); tokens end at their time, on revoke, or when the AI's connection goes away (phase 7).
+- tools/list returns every tool on one page (phase 7).

@@ -41,6 +41,14 @@ note is refused and not stored. Say where a secret is kept instead.
 - `project_info_update`: two calls. Without `confirmation` you get a preview and a token; show the preview, and only
   after the user agrees call again with the same `values` and the `confirmation`.
 
+## Access tokens
+- `access_request` (project, `duration` such as 8h or 1d, reason): **only when the user tells you to**. Tell the user
+  the code it returns; they approve it in the dashboard's Access tab. Then pick the project with `target_use`: you read
+  it and its linked spaces without its TUI, and write only in write-linked spaces (unreviewed). The project's own notes
+  and info stay read-only with a token.
+- `access_status`: a request waiting for approval, and the project you hold access to and until when.
+- Never request a token on your own, also not when a project is locked: ask the user to open it instead.
+
 ## Other
 - `securenotes_info`: the version, the data folder and this session's pick.
 - Never set up the keyring, projects, spaces or links: the user does that in the dashboard or the CLI.

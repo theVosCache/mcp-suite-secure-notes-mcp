@@ -6,12 +6,22 @@ use App\Client\ServiceCaller;
 use App\Client\Unlocker;
 use App\Commands\SkillShowCommand;
 use App\Mcp\NotesMcpServer;
+use App\Tui\ApiBackend;
+use App\Tui\Dashboard\DashboardData;
+use App\Tui\Dashboard\DashboardScreen;
+use App\Tui\Launch\Launcher;
+use App\Tui\Launch\LaunchRunner;
 use App\Unlock\UnlockCredentials;
 use Laravel\Mcp\Server\Attributes\Name;
+use PhpTui\Term\Event\CharKeyEvent;
+use PhpTui\Term\KeyCode;
+use PhpTui\Term\KeyModifiers;
 use Tests\Support\McpSession;
 use Tests\Support\Processes as Tool;
+use TheVosCache\McpSuite\Tui\Testing\Keys;
+use TheVosCache\McpSuite\Tui\Testing\Render;
 
-const PICK_TOOLS = ['securenotes_info', 'target_use', 'targets_list'];
+const PICK_TOOLS = ['access_request', 'access_status', 'securenotes_info', 'target_use', 'targets_list'];
 const NOTE_TOOLS = ['notes_create', 'notes_delete', 'notes_get', 'notes_index', 'notes_list', 'notes_row_update', 'notes_rows_add', 'notes_rows_delete', 'notes_update', 'project_info', 'project_info_update'];
 
 beforeEach(function (): void {
@@ -26,6 +36,17 @@ beforeEach(function (): void {
 function mcpToolNames(McpSession $session): array
 {
     $names = array_column($session->tools(), 'name');
+    sort($names);
+
+    return $names;
+}
+
+/**
+ * @param  list<string>  $names
+ * @return list<string>
+ */
+function sortedTools(array $names): array
+{
     sort($names);
 
     return $names;
@@ -68,7 +89,8 @@ it('lists the notes tools after target_use, and tells the client', function (): 
 
     expect($picked)->toContain('Picked project acme')->toContain('locked')->toContain('team (write)')
         ->and(array_column($notified, 'method'))->toContain('notifications/tools/list_changed')
-        ->and(mcpToolNames($session))->toBe([...NOTE_TOOLS, ...PICK_TOOLS] === [] ? [] : collect([...NOTE_TOOLS, ...PICK_TOOLS])->sort()->values()->all());
+        ->and(mcpToolNames($session))->toBe(sortedTools([...NOTE_TOOLS, ...PICK_TOOLS]))
+        ->and($session->request('tools/list')['result'])->not->toHaveKey('nextCursor');
 });
 
 it('reads and writes notes through the service once the user unlocked the project, unreviewed through a project', function (): void {
@@ -187,4 +209,45 @@ it('passes an explicit empty folder on, so a note moves out of its folder, and l
         ->and($fetched['folder'] ?? null)->toBeNull()
         ->and($emptyTitle['isError'])->toBeTrue()
         ->and(json_decode($session->text('notes_get', ['id' => $note['id']]), true)['note']['title'])->toBe('Deploy');
+});
+
+it('asks for access, is approved in the dashboard, and then reads the locked project without its TUI', function (): void {
+    $session = new McpSession($this->home);
+    $session->initialize('claude-code');
+    $asked = $session->text('access_request', ['project' => 'acme', 'duration' => '8h', 'reason' => 'Read the notes.']);
+    preg_match('/code ([A-Z0-9]{3}-[A-Z0-9]{3})/', $asked, $code);
+    expect($code)->not->toBe([]);
+
+    $data = new DashboardData(new ApiBackend(Tool::client($this->home, 'dashboard')));
+    $launcher = new Launcher(new class implements LaunchRunner
+    {
+        public function run(array $command): array
+        {
+            return ['exit' => 0, 'error' => ''];
+        }
+
+        public function runInTerminal(array $command): int
+        {
+            return 0;
+        }
+    }, $this->home);
+    $viewer = DashboardScreen::viewer($data, $launcher, fn (Closure $work, ?string $notice = null): mixed => $work());
+    Keys::type($viewer, 'keyring password');
+    Keys::press($viewer, KeyCode::Enter);
+    Keys::press($viewer, KeyCode::Tab);
+    expect(Render::text($viewer->build(), 120))->toContain($code[1]);
+    Keys::type($viewer, 'a');
+    Keys::type($viewer, 'keyring password');
+    $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+    $viewer->tick();
+    expect(Render::text($viewer->build(), 120))->toContain('token');
+
+    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $index = $session->call('notes_index');
+    $status = json_decode($session->text('access_status'), true);
+
+    expect($index['isError'] ?? false)->toBeFalse()
+        ->and($index['content'][0]['text'])->toContain('"project"')
+        ->and($status['holding_keys_for'])->toBe('acme')
+        ->and(collect(Tool::client($this->home)->call('container.list')['containers'])->firstWhere('slug', 'acme')['locked'])->toBeTrue();
 });

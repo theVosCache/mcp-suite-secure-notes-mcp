@@ -54,7 +54,7 @@ it('makes the keyring from the Security tab when there is none, with no lock bef
     [$viewer, $data] = dashboard($this);
     expect($viewer->showsLockScreen())->toBeFalse();
 
-    Keys::press($viewer, KeyCode::Tab, 2);
+    Keys::press($viewer, KeyCode::Tab, 3);
     Keys::type($viewer, 'c');
     Keys::type($viewer, 'keyring password');
     Keys::press($viewer, KeyCode::Tab);
@@ -137,7 +137,7 @@ it('renders its tabs at 80 columns', function (): void {
     $this->cli->call('container.create', ['name' => 'Acme', 'kind' => 'project', 'protection' => 'none']);
     [$viewer] = dashboard($this);
 
-    foreach (range(1, 3) as $tab) {
+    foreach (range(1, 4) as $tab) {
         expect(Render::text($viewer->build(), 80, 30))->not->toBe('');
         Keys::press($viewer, KeyCode::Tab);
     }
