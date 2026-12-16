@@ -9,6 +9,7 @@ use RuntimeException;
 use TheVosCache\McpSuite\Service\Client\ServiceClient;
 use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
+use Throwable;
 
 /**
  * The state of one `securenotes mcp` process, which is one AI session: the client's name, the project or space the
@@ -52,12 +53,21 @@ final class McpSession
      */
     public function requestAccess(string $project, string $duration, string $reason): array
     {
-        $this->forgetRequest();
         $pair = $this->crypto->generateKeypair();
-        $this->requestSecret = $pair['secret'];
+        $secret = $pair['secret'];
+        try {
+            $answer = $this->call('access.request', ['project' => $project, 'duration' => $duration, 'reason' => $reason, 'public_key' => base64_encode($pair['public'])]);
+        } catch (Throwable $refused) {
+            // Refused (another request waits, a bad duration): the waiting request keeps its own key pair.
+            $this->crypto->wipe($secret);
+
+            throw $refused;
+        }
+        $this->forgetRequest();
+        $this->requestSecret = $secret;
         $this->requestPublic = $pair['public'];
 
-        return $this->call('access.request', ['project' => $project, 'duration' => $duration, 'reason' => $reason, 'public_key' => base64_encode($pair['public'])]);
+        return $answer;
     }
 
     /**

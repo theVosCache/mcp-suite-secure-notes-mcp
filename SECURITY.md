@@ -119,10 +119,10 @@ Each item is one file in `vault.<generation>/` of the container's folder.
   random master key** (or none), read back and compared, and only then the config is rewritten atomically to point
   at it. Anything that fails before that rewrite leaves the old vault and config untouched. The old generation is
   deleted afterwards (and orphaned generations are removed the next time the container is opened). The keypair is
-  kept and its secret half moved to the new master key; going to `none` drops it. **Access tokens** that held the old
-  key get the new one sealed to their public key right after the config switch (`VaultMigrator::resealTokens`), so
-  they keep working. That is a separate file write after the switch, so a call in between fails (the project answers
-  that the token no longer opens it, a space reads as locked) and works again on the next call. Going to `none` drops a project's tokens and a space's seal.
+  kept and its secret half moved to the new master key; going to `none` drops it. An **access token** approved before
+  a protection change no longer opens that container: the service checks each key it gets against the vault generation
+  the token was approved for and against the container's keypair (the secret half is encrypted with the master key, so
+  a wrong key fails before anything is written). The AI asks for a new token.
 - **Change the keyring password:** rewrites the keyring's password record only. In password AND key mode the key is
   touched once, because its secret is part of the new record. No container changes.
 - **Change an own password:** rewrites that container's password record only.

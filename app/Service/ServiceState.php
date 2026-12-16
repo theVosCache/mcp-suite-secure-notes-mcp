@@ -9,6 +9,7 @@ use App\Access\AccessToken;
 use App\Actions\Containers\OpenContainer;
 use App\Containers\ContainerSession;
 use App\Containers\ContainerStore;
+use App\Containers\Keypairs;
 use App\Crypto\CryptoService;
 use App\Data\ContainerConfig;
 use App\Enums\ContainerKind;
@@ -475,12 +476,16 @@ final class ServiceState
         try {
             foreach ([$base, ...$this->linkedSpacesOf($base)] as $config) {
                 $raw = $keys[$config->id] ?? null;
-                if (! is_string($raw) || $this->held($config) instanceof HeldContainer || ! in_array($config->id, $token->containers, true) || ! $config->isEncrypted()) {
+                if (! is_string($raw) || $this->held($config) instanceof HeldContainer || ! $config->isEncrypted()) {
+                    continue;
+                }
+                if (! $token->opens($config->id, $config->vaultGeneration)) {
+                    // Approved for another vault generation (a protection change made a new key since): it stays shut.
                     continue;
                 }
                 $key = base64_decode($raw, true);
-                if ($key === false) {
-                    continue;
+                if ($key === false || ! $this->keyOpens($config, $key)) {
+                    throw ServiceError::refused("The key sent for '{$config->name}' does not open it: ask the user for a new access token.");
                 }
                 $vault = resolve(VaultFactory::class)->open($config, $key);
                 $link = $config->isSpace() ? $config->linkFor($base->id) : null;
@@ -518,6 +523,24 @@ final class ServiceState
             }
             $this->callSessions = [];
         }
+    }
+
+    /**
+     * Whether a key is the container's master key: its keypair's secret half is encrypted with it (authenticated), so
+     * a wrong key fails before it can write anything.
+     */
+    private function keyOpens(ContainerConfig $config, string $key): bool
+    {
+        if ($config->keypair === null) {
+            return false;
+        }
+        $secret = resolve(Keypairs::class)->secretKey($config->keypair, $key);
+        if ($secret === null) {
+            return false;
+        }
+        $this->crypto->wipe($secret);
+
+        return true;
     }
 
     /**

@@ -7,6 +7,7 @@ namespace App\Containers;
 use App\Data\ContainerConfig;
 use App\Vault\EncryptedVault;
 use App\Vault\LockedVault;
+use App\Vault\ReadOnlyVault;
 use App\Vault\Vault;
 
 /**
@@ -61,8 +62,8 @@ final class ContainerSession
      */
     public function replace(ContainerConfig $config, Vault $vault, ?string $masterKey): void
     {
-        if ($this->vault !== $vault && $this->vault instanceof EncryptedVault) {
-            $this->vault->wipe();
+        if ($this->vault !== $vault) {
+            self::wipeVault($this->vault);
         }
 
         if ($this->masterKey !== null && $this->masterKey !== $masterKey) {
@@ -102,14 +103,25 @@ final class ContainerSession
     }
 
     /**
+     * Wipe a vault's copy of the key, also through a read-only wrapper.
+     */
+    private static function wipeVault(Vault $vault): void
+    {
+        if ($vault instanceof ReadOnlyVault) {
+            $vault = $vault->inner();
+        }
+        if ($vault instanceof EncryptedVault) {
+            $vault->wipe();
+        }
+    }
+
+    /**
      * Forget every key: the session's and its vault's copy. An encrypted session is locked afterwards and refuses
      * everything; a plain one has no key and stays as it was.
      */
     public function close(): void
     {
-        if ($this->vault instanceof EncryptedVault) {
-            $this->vault->wipe();
-        }
+        self::wipeVault($this->vault);
 
         if ($this->masterKey !== null) {
             sodium_memzero($this->masterKey);

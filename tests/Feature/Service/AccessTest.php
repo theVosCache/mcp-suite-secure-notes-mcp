@@ -3,14 +3,22 @@
 declare(strict_types=1);
 
 use App\Client\KeyringEditor;
+use App\Client\Unlocker;
 use App\Containers\ContainerKeys;
+use App\Containers\ContainerSession;
 use App\Containers\ContainerStore;
 use App\Crypto\CryptoService;
 use App\Enums\ContainerKind;
+use App\Exceptions\SessionLocked;
 use App\Keyring\Keyring;
+use App\Mcp\McpSession;
 use App\Unlock\UnlockCredentials;
+use App\Vault\ReadOnlyVault;
 use Tests\Support\InProcess;
 use Tests\Support\RecordingCaller;
+use TheVosCache\McpSuite\Service\Client\ServiceClient;
+use TheVosCache\McpSuite\Service\Server\Call;
+use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
 
 beforeEach(function (): void {
@@ -122,4 +130,69 @@ it('drops a request after 15 minutes, and lets only the dashboard approve', func
     expect($this->ai->client->error('access.approve', ['id' => $request['code'], 'seals' => []])['code'])->toBe('refused');
     $this->svc->now += 901;
     expect($this->dashboard->call('access.list')['requests'])->toBe([]);
+});
+
+it('stops opening a space with an old key after its protection changed, so nothing unreadable is written', function (): void {
+    $keys = approvedKeys($this, $this->ai);
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $team = new Unlocker($viewer = $this->svc->client('viewer'));
+    $team->open('space', 'team');
+    $team->unlock(UnlockCredentials::typed('keyring password'));
+    $viewer->call('container.protection', ['kind' => 'space', 'slug' => 'team', 'protection' => 'none']);
+    $viewer->call('container.protection', ['kind' => 'space', 'slug' => 'team', 'protection' => 'keyring']);
+    $viewer->client->disconnect();
+
+    expect(fn () => $this->ai->call('notes.create', ['access_keys' => $keys, 'space' => 'team', 'title' => 'Late', 'summary' => 'x', 'body' => 'y']))->toThrow(ServiceError::class, 'locked');
+    expect(glob($this->home.'/spaces/team/vault.3/*'))->toBe([]);
+});
+
+it('refuses a key that does not open the container', function (): void {
+    $keys = approvedKeys($this, $this->ai);
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $project = app(ContainerStore::class)->find('acme');
+    $keys[$project->id] = base64_encode(random_bytes(32));
+
+    expect(fn () => $this->ai->call('notes.index', ['access_keys' => $keys]))->toThrow(ServiceError::class, 'does not open it');
+});
+
+it('wipes the key behind a read-only session after a token call', function (): void {
+    $keys = approvedKeys($this, $this->ai);
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $state = $this->svc->state();
+    $kept = null;
+    $call = new Call('notes.index', ['access_keys' => $keys], (fn () => $this->connection)->call($this->ai->client), $this->svc->service);
+    $state->whenUnlocked($call, app(ContainerStore::class)->find('acme'), function (ContainerSession $session) use (&$kept): array {
+        $kept = $session->vault();
+
+        return [];
+    });
+
+    expect($kept)->toBeInstanceOf(ReadOnlyVault::class)
+        ->and(fn () => $kept->ids())->toThrow(SessionLocked::class);
+});
+
+it('keeps the waiting request\'s key pair when a second request is refused', function (): void {
+    $session = new McpSession(app(ServiceDefinition::class));
+    $bridge = $this->ai;
+    (fn () => $this->service = new class($bridge) extends ServiceClient
+    {
+        public function __construct(private RecordingCaller $caller) {}
+
+        public function call(string $method, array $params = [], float $timeout = 15.0): array
+        {
+            return $this->caller->call($method, $params);
+        }
+    })->call($session);
+
+    $first = $session->requestAccess('acme', '8h', 'first');
+    expect(fn () => $session->requestAccess('acme', '1d', 'second'))->toThrow(ServiceError::class, 'already waits');
+
+    $listed = collect($this->dashboard->call('access.list')['requests'])->firstWhere('code', $first['code']);
+    $keyring = app(Keyring::class)->unlock(UnlockCredentials::typed('keyring password'));
+    $config = app(ContainerStore::class)->find('acme');
+    $seal = base64_encode($this->crypto->seal((string) app(ContainerKeys::class)->masterKey($config, $keyring), base64_decode($listed['public_key'])));
+    $keyring->wipe();
+    $this->dashboard->call('access.approve', ['id' => $first['code'], 'seals' => [$config->id => $seal]]);
+
+    expect($session->accessStatus()['holding_keys_for'])->toBe('acme');
 });

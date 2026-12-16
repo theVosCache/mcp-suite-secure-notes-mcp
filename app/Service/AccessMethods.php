@@ -156,16 +156,21 @@ final readonly class AccessMethods implements Handler
         if (! is_array($seals) || ! isset($seals[$project->id]) || ! is_string($seals[$project->id])) {
             throw ServiceError::invalid("'seals' must hold at least the project's master key sealed to the request's key.");
         }
-        $allowed = [$project->id, ...array_map(fn (ContainerConfig $space): string => $space->id, $this->linked($project))];
+        $allowed = [$project->id => $project->vaultGeneration];
+        foreach ($this->linked($project) as $space) {
+            $allowed[$space->id] = $space->vaultGeneration;
+        }
         $kept = [];
+        $generations = [];
         foreach ($seals as $id => $seal) {
-            if (! in_array((string) $id, $allowed, true) || ! is_string($seal)) {
+            if (! isset($allowed[(string) $id]) || ! is_string($seal)) {
                 throw ServiceError::refused('A seal for a container that is not this project or linked to it.');
             }
             $kept[(string) $id] = $seal;
+            $generations[(string) $id] = $allowed[(string) $id];
         }
         unset($this->state->requests[$request->id]);
-        $token = new AccessToken((string) Str::uuid(), $request->connection, $request->client, $project->id, $project->slug, ($this->state->now)() + $request->duration->seconds, $kept, array_keys($kept));
+        $token = new AccessToken((string) Str::uuid(), $request->connection, $request->client, $project->id, $project->slug, ($this->state->now)() + $request->duration->seconds, $kept, array_keys($kept), $generations);
         $this->state->tokens[$token->id] = $token;
         $call->service->emit('access.changed', ['what' => 'approved', 'project' => $project->slug]);
         $this->state->log->write("access approved for project {$project->slug} ({$request->code}) for {$request->duration->label()}.");
