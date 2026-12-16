@@ -236,3 +236,27 @@ it('makes a container with its own password from records made in the client', fu
     expect($unlocker->unlock(UnlockCredentials::typed('own password')))->toBe(['private'])
         ->and($this->cli->transcript())->not->toContain('own password')->not->toContain($records['recovery_key']);
 });
+
+it('lets go of a held call once it timed out, was answered, or its client went away', function (): void {
+    $viewer = $this->svc->client('viewer');
+    $unlocker = new Unlocker($viewer);
+    $unlocker->open('project', 'acme');
+    $mcp = $this->svc->client('mcp');
+
+    for ($i = 0; $i < 3; $i++) {
+        $mcp->send('container.check', ['kind' => 'project', 'slug' => 'acme']);
+        $this->svc->timers->fire();
+    }
+    expect($this->svc->state()->waitingEntries())->toBe(0);
+
+    $gone = $this->svc->client('mcp');
+    $gone->send('container.check', ['kind' => 'project', 'slug' => 'acme']);
+    expect($this->svc->state()->waitingEntries())->toBe(1);
+    $gone->client->disconnect();
+    expect($this->svc->state()->waitingEntries())->toBe(0);
+
+    $id = $mcp->send('container.check', ['kind' => 'project', 'slug' => 'acme']);
+    $unlocker->unlock(UnlockCredentials::typed(KEYRING_PASSWORD));
+    expect($mcp->answer($id)['result']['unlocked'])->toBeTrue()
+        ->and($this->svc->state()->waitingEntries())->toBe(0);
+});

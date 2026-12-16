@@ -177,3 +177,25 @@ it('deletes a project, its links from every space, and refuses while a TUI has i
     expect(is_dir("{$this->home}/projects/alpha"))->toBeFalse()
         ->and(containerState($this->svc, 'space', 'team')['links'])->toBe([['project' => 'beta', 'mode' => 'read']]);
 });
+
+it('keeps a space held by every open project TUI, whatever order they were opened and unlocked in', function (): void {
+    $records = OwnRecords::make('space password');
+    $this->cli->call('container.create', ['name' => 'Vault', 'kind' => 'space', 'protection' => 'own', 'encryption' => $records['encryption'], 'keypair' => $records['keypair']]);
+    $this->cli->call('container.link', ['project' => 'alpha', 'space' => 'vault']);
+    $this->cli->call('container.link', ['project' => 'beta', 'space' => 'vault']);
+
+    [$alpha, $alphaUnlocker] = openTui($this->svc, 'project', 'alpha');
+    [$beta] = openTui($this->svc, 'project', 'beta');
+    [$own] = openTui($this->svc, 'space', 'vault', null);
+    expect(containerState($this->svc, 'space', 'vault')['locked'])->toBeTrue();
+
+    $alphaUnlocker->unlockSpace('vault', UnlockCredentials::typed('space password'));
+    $alpha->client->disconnect();
+    expect(containerState($this->svc, 'space', 'vault')['locked'])->toBeFalse();
+
+    $beta->client->disconnect();
+    expect(containerState($this->svc, 'space', 'vault')['locked'])->toBeFalse();
+
+    $own->client->disconnect();
+    expect(containerState($this->svc, 'space', 'vault')['locked'])->toBeTrue();
+});

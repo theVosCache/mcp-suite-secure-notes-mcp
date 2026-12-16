@@ -116,6 +116,7 @@ final readonly class TuiMethods implements Handler
             $session = ContainerSession::locked($target);
             resolve(UnlockContainer::class)->open($session, $masterKey, null);
             $this->state->hold($session, $call->connection->id);
+            $this->state->addEligibleHolders($target);
             $unlocked[] = $target->slug;
             $call->service->emit('lock.changed', ['kind' => $target->kind->value, 'slug' => $target->slug, 'locked' => false, 'why' => 'unlock']);
             $this->state->log->write("unlocked {$target->kind->value}:{$target->slug} for a TUI.");

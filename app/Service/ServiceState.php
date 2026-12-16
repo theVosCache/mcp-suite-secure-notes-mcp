@@ -34,8 +34,10 @@ final class ServiceState
     /** @var array<string, int> the own TUI of a container: "kind:slug" => connection id */
     private array $tuis = [];
 
-    /** @var array<string, list<array{deferred: Deferred, run: Closure(): void}>> calls waiting for "kind:slug" */
+    /** @var array<string, array<int, array{deferred: Deferred, run: Closure(): void}>> calls waiting for "kind:slug" */
     private array $waiting = [];
+
+    private int $nextWaiting = 0;
 
     /** @var list<string> problems found at start, shown in status */
     public array $problems = [];
@@ -116,6 +118,27 @@ final class ServiceState
         $this->held[$key]->holders[$connection] = true;
 
         return $this->held[$key];
+    }
+
+    /**
+     * A space that just became unlocked is held by every open TUI that may use it: its own TUI, and the TUI of each
+     * linked project that is unlocked (decision 16), whatever order they were opened in.
+     */
+    public function addEligibleHolders(ContainerConfig $space): void
+    {
+        if (! $space->isSpace()) {
+            return;
+        }
+        $own = $this->tuiOf($space);
+        if ($own !== null) {
+            $this->addHolder($space, $own);
+        }
+        foreach ($this->store()->all() as $project) {
+            $tui = $this->tuiOf($project);
+            if ($tui !== null && $space->linkFor($project->id) !== null && ! $this->isLocked($project)) {
+                $this->addHolder($space, $tui);
+            }
+        }
     }
 
     public function addHolder(ContainerConfig $config, int $connection): void
@@ -292,7 +315,8 @@ final class ServiceState
 
         $deferred = new Deferred;
         $key = self::keyOf($config->kind->value, $config->slug);
-        $this->waiting[$key][] = ['deferred' => $deferred, 'run' => function () use ($deferred, $run): void {
+        $id = ++$this->nextWaiting;
+        $this->waiting[$key][$id] = ['deferred' => $deferred, 'run' => function () use ($deferred, $run): void {
             try {
                 $deferred->resolve($run());
             } catch (ServiceError $error) {
@@ -304,6 +328,13 @@ final class ServiceState
             $deferred->reject($this->lockedError($config));
         });
         $deferred->onCancel($cancel);
+        // Answered, timed out, or the client went away: the waiting call and its closures are let go at once.
+        $deferred->onCancel(function () use ($key, $id): void {
+            unset($this->waiting[$key][$id]);
+            if (($this->waiting[$key] ?? null) === []) {
+                unset($this->waiting[$key]);
+            }
+        });
         $call->service->emit('call.held', [
             'kind' => $config->kind->value,
             'slug' => $config->slug,
@@ -325,12 +356,12 @@ final class ServiceState
             if (! $config instanceof ContainerConfig || $this->isLocked($config)) {
                 continue;
             }
-            unset($this->waiting[$key]);
             foreach ($calls as $waiting) {
                 if (! $waiting['deferred']->isDone()) {
                     ($waiting['run'])();
                 }
             }
+            unset($this->waiting[$key]);
         }
     }
 
@@ -345,6 +376,14 @@ final class ServiceState
             }
         }
         $this->waiting = [];
+    }
+
+    /**
+     * How many calls are kept waiting (entries, done or not; done ones are removed at once).
+     */
+    public function waitingEntries(): int
+    {
+        return array_sum(array_map(count(...), $this->waiting));
     }
 
     public function waitingCount(): int
