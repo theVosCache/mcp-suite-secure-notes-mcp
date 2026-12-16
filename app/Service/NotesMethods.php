@@ -99,11 +99,24 @@ final readonly class NotesMethods implements Handler
     private function notes(Call $call, string $operation): array|Deferred
     {
         $base = $this->baseOf($call);
+        $space = $call->params['space'] ?? null;
+        // The linked space the call works on must be unlocked too (and is held while a TUI can unlock it); its link
+        // and mode are checked again when the work runs.
+        $linked = is_string($space) && trim($space) !== '' && ! $base->isSpace() ? $this->linkedConfig($base, trim($space)) : null;
 
         return $this->state->whenUnlocked($call, $base, function (ContainerSession $session) use ($call, $operation, $base): array {
             $spaces = $this->linked($base);
             $operations = new NoteOperations;
             $result = $this->translate(fn (): array => $operations->call($operation, $call->params, $session, $spaces, (string) $call->connection->name, $call->connection->kind !== 'mcp'));
+            if ($operation === 'notes_index') {
+                // The index reads every unlocked linked space: each counts as used (idle lock).
+                foreach ($spaces as $linked) {
+                    $config = $linked->isLocked() ? null : $this->state->find(ContainerKind::Space, $linked->slug);
+                    if ($config instanceof ContainerConfig) {
+                        $this->state->touch($config);
+                    }
+                }
+            }
             if ($operations->changes($operation)) {
                 $target = $this->targetSlug($call, $base, $spaces);
                 $call->service->emit('notes.changed', ['kind' => $target[0], 'slug' => $target[1], 'what' => $call->method]);
@@ -113,7 +126,7 @@ final readonly class NotesMethods implements Handler
             }
 
             return $result;
-        });
+        }, $linked);
     }
 
     /**
@@ -127,7 +140,9 @@ final readonly class NotesMethods implements Handler
         }
 
         return $this->state->whenUnlocked($call, $base, function (ContainerSession $session) use ($call, $operation, $base): array {
-            $result = $this->translate(fn (): array => resolve(ProjectInfoOperations::class)->call($operation, $call->params, $session, (string) $call->connection->name));
+            // A confirmation is bound to this connection (not only the name it reported) and, in the operation, to the project.
+            $client = $call->connection->name.'#'.$call->connection->id;
+            $result = $this->translate(fn (): array => resolve(ProjectInfoOperations::class)->call($operation, $call->params, $session, $client));
             if (($result['applied'] ?? false) === true) {
                 $call->service->emit('notes.changed', ['kind' => $base->kind->value, 'slug' => $base->slug, 'what' => 'project_info']);
             }
@@ -186,6 +201,9 @@ final readonly class NotesMethods implements Handler
             $target = null;
             foreach ($spaces as $linked) {
                 if ($linked->slug === $space && ! $linked->isLocked()) {
+                    if (! $linked->mode->allowsWrite()) {
+                        throw ServiceError::refused("This project may only read the space '{$linked->name}': its review is done in the space's own TUI or through a write link.");
+                    }
                     $target = $linked->session;
                 }
             }
@@ -217,6 +235,20 @@ final readonly class NotesMethods implements Handler
 
         return $this->state->find(ContainerKind::from($kind), $slug)
             ?? throw ServiceError::notFound('The picked project or space no longer exists.');
+    }
+
+    /**
+     * The space linked to a project by slug or name, or null when there is none (the operation then says so).
+     */
+    private function linkedConfig(ContainerConfig $project, string $nameOrSlug): ?ContainerConfig
+    {
+        foreach ($this->state->store()->spaces() as $space) {
+            if ($space->linkFor($project->id) !== null && ($space->slug === $nameOrSlug || strcasecmp($space->name, $nameOrSlug) === 0)) {
+                return $space;
+            }
+        }
+
+        return null;
     }
 
     /**

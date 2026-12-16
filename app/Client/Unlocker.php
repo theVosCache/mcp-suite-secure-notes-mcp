@@ -70,6 +70,7 @@ final class Unlocker
      */
     public function unlockSpace(string $slug, UnlockCredentials $credentials): array
     {
+        $this->refresh();
         foreach ($this->opened()['spaces'] as $space) {
             if ($space['slug'] === $slug) {
                 return $this->seal([ContainerConfig::fromArray($space['config'])], $credentials);
@@ -77,6 +78,18 @@ final class Unlocker
         }
 
         throw new RuntimeException("'{$slug}' is not linked to this project.");
+    }
+
+    /**
+     * Ask the service again for the opened container and its linked spaces (links may have changed).
+     *
+     * @return array<string, mixed>
+     */
+    public function refresh(): array
+    {
+        $container = $this->opened()['container'];
+
+        return $this->open((string) $container['kind'], (string) $container['slug']);
     }
 
     /**

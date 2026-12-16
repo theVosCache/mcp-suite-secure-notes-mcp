@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Client\KeyringEditor;
+use App\Client\OwnRecords;
 use App\Client\Unlocker;
 use App\Unlock\UnlockCredentials;
 use Tests\Support\InProcess;
@@ -158,4 +159,66 @@ it('answers locked for a project nobody has open', function (): void {
 
 it('refuses an AI the review', function (): void {
     expect($this->ai->client->error('review.approve', ['id' => 'x'])['code'])->toBe('refused');
+});
+
+it('binds a project info confirmation to its project and connection', function (): void {
+    $this->cli->call('container.create', ['name' => 'Other', 'kind' => 'project', 'protection' => 'none', 'template' => 'conneqt']);
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $field = collect($this->ai->call('project_info.get')['fields'])->firstWhere('type', 'text');
+    $values = [$field['key'] => 'Mattech'];
+    $preview = $this->ai->call('project_info.update', ['values' => $values]);
+
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'other']);
+    expect(fn () => $this->ai->call('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']]))->toThrow(ServiceError::class)
+        ->and(collect($this->ai->call('project_info.get')['fields'])->firstWhere('key', $field['key'])['value'] ?? '')->toBe('');
+
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $preview = $this->ai->call('project_info.update', ['values' => $values]);
+    $sameName = $this->svc->client('mcp', 'claude-code');
+    $sameName->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    expect(fn () => $sameName->call('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']]))->toThrow(ServiceError::class);
+});
+
+it('holds a call on a locked linked space while the project TUI can unlock it, then runs it', function (): void {
+    $records = OwnRecords::make('vault password');
+    $this->cli->call('container.create', ['name' => 'Vault', 'kind' => 'space', 'protection' => 'own', 'encryption' => $records['encryption'], 'keypair' => $records['keypair']]);
+    $this->cli->call('container.link', ['project' => 'acme', 'space' => 'vault', 'mode' => 'write']);
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+
+    $id = $this->ai->send('notes.list', ['space' => 'vault']);
+    expect($this->ai->answer($id))->toBeNull()
+        ->and($this->viewer->events('call.held')[0]['data'])->toMatchArray(['kind' => 'space', 'slug' => 'vault']);
+
+    $this->unlocker->unlockSpace('vault', UnlockCredentials::typed('vault password'));
+    expect($this->ai->answer($id))->toBe(['result' => ['notes' => []]]);
+    expect(json_decode(collect(explode("\n", trim((string) file_get_contents($this->home.'/log.jsonl'))))->last(), true)['target'])->toBe('space:vault');
+});
+
+it('counts a read of a linked space through the project as activity on that space', function (): void {
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $this->svc->now += 1790;
+    $this->ai->call('notes.list', ['space' => 'team']);
+    $this->viewer->call('tui.activity');
+    $this->svc->now += 20;
+    $this->svc->timers->tick();
+
+    $team = collect($this->cli->call('container.list')['containers'])->firstWhere('slug', 'team');
+    expect($team['locked'])->toBeFalse();
+
+    $this->svc->now += 1790;
+    $this->ai->call('notes.index');
+    $this->viewer->call('tui.activity');
+    $this->svc->now += 20;
+    $this->svc->timers->tick();
+    expect(collect($this->cli->call('container.list')['containers'])->firstWhere('slug', 'team')['locked'])->toBeFalse();
+});
+
+it('refuses review changes in a space reached only through a read link', function (): void {
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $note = aiCreates($this, ['space' => 'team']);
+    $this->cli->call('container.link.mode', ['project' => 'acme', 'space' => 'team', 'mode' => 'read']);
+
+    expect($this->viewer->client->error('review.revert', ['id' => $note['id'], 'space' => 'team'])['code'])->toBe('refused')
+        ->and($this->viewer->client->error('review.approve', ['id' => $note['id'], 'space' => 'team'])['code'])->toBe('refused')
+        ->and($this->viewer->call('review.list')['notes'][0]['id'])->toBe($note['id']);
 });

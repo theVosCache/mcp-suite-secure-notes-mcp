@@ -107,7 +107,7 @@ final readonly class ProjectInfoOperations
                     'before' => $this->shown($before->value($this->fieldOf($before, $key))),
                     'after' => $this->shown($after->value($this->fieldOf($after, $key))),
                 ], array_keys($change)),
-                'confirmation' => $this->confirmations->issue('project_info_update', $client, $change, $base),
+                'confirmation' => $this->confirmations->issue('project_info_update', $client.'|'.$config->id, $change, $base),
                 'expires_in_seconds' => ChangeConfirmations::TTL_SECONDS,
                 'next_step' => 'Nothing has changed yet. Show this preview to the user. Only after they agree, call project_info_update again with the same values plus this `confirmation`.',
             ];
@@ -115,7 +115,7 @@ final readonly class ProjectInfoOperations
 
         throw_unless(is_string($token), InvalidArgumentException::class, "Argument 'confirmation' must be the string from the preview.");
 
-        throw_if($this->confirmations->consume($token, 'project_info_update', $client, $change) !== $base, InvalidArgumentException::class, 'The project info changed since the preview. Ask for a new preview.');
+        throw_if($this->confirmations->consume($token, 'project_info_update', $client.'|'.$config->id, $change) !== $base, InvalidArgumentException::class, 'The project info changed since the preview. Ask for a new preview.');
 
         $saved = $service->save($after);
 

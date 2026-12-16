@@ -60,9 +60,11 @@ final readonly class TuiMethods implements Handler
     private function open(Call $call): array
     {
         $config = $this->state->containerOf($call);
-        if (($call->connection->attributes[self::OPENED] ?? null) !== null) {
-            throw ServiceError::refused('This TUI already opened a container.');
+        $opened = $call->connection->attributes[self::OPENED] ?? null;
+        if ($opened !== null && $opened !== ServiceState::keyOf($config->kind->value, $config->slug)) {
+            throw ServiceError::refused('This TUI already opened another container.');
         }
+        // The same container again: a refresh (its linked spaces may have changed).
         $tui = $this->state->tuiOf($config);
         if ($tui !== null && $tui !== $call->connection->id) {
             throw ServiceError::refused("'{$config->name}' is already open in another TUI.");
