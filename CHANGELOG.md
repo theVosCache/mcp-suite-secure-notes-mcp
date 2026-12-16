@@ -43,3 +43,5 @@ versioning.
   the keys and sends them with each call, which the service uses for that call only (the project read-only, spaces by
   their link); tokens end at their time, on revoke, or when the AI's connection goes away (phase 7).
 - tools/list returns every tool on one page (phase 7).
+- `self-update` stops the service first (which wipes every key), and the PHAR holds the skill (phase 8).
+- `access.token` says whether a request still waits, so an MCP session makes one service call less per notes call while it waits (phase 8).

@@ -120,7 +120,9 @@ final readonly class AccessMethods implements Handler
             }
         }
 
-        return ['seals' => []];
+        $waiting = array_filter($this->state->requests, fn (AccessRequest $request): bool => $request->connection === $call->connection->id) !== [];
+
+        return ['seals' => [], 'waiting' => $waiting];
     }
 
     /**

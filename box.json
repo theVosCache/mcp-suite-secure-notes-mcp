@@ -3,7 +3,8 @@
     "directories": [
         "app",
         "bootstrap",
-        "config"
+        "config",
+        "resources"
     ],
     "files": [
         "composer.json",
