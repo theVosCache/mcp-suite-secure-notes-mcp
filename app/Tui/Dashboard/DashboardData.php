@@ -23,6 +23,9 @@ final class DashboardData extends ScreenData
     /** @var list<array<string, mixed>> template.list */
     public array $templates = [];
 
+    /** @var array<string, mixed> access.list: requests and tokens */
+    public array $access = [];
+
     protected function load(): void
     {
         $this->keyring = $this->backend->call('keyring.get')['keyring'];
@@ -30,6 +33,7 @@ final class DashboardData extends ScreenData
         $this->policy = (string) ($status['keyring']['policy'] ?? '');
         $this->containers = $this->backend->call('container.list')['containers'];
         $this->templates = $this->backend->call('template.list')['templates'];
+        $this->access = $this->backend->call('access.list');
     }
 
     /**

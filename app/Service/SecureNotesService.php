@@ -33,6 +33,7 @@ final class SecureNotesService extends ServiceDefinition
         'notes.index', 'notes.list', 'notes.get', 'notes.create', 'notes.update', 'notes.delete',
         'notes.rows.add', 'notes.row.update', 'notes.rows.delete',
         'project_info.get', 'project_info.update',
+        'access.request', 'access.status', 'access.token',
     ];
 
     /** What a container TUI may call. */
@@ -45,8 +46,11 @@ final class SecureNotesService extends ServiceDefinition
         'project_info.get', 'project_info.update', 'review.list', 'review.approve', 'review.revert',
     ];
 
+    /** Access approvals: only in the dashboard. */
+    public const array DASHBOARD_ONLY = ['access.list', 'access.approve', 'access.deny', 'access.revoke'];
+
     /** What only a TUI (or an AI session, session.use) does: never the CLI or the dashboard. */
-    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'session.use'];
+    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'session.use', 'access.request', 'access.status', 'access.token'];
 
     public function __construct(private readonly ServiceState $state, private readonly string $version) {}
 
@@ -75,7 +79,8 @@ final class SecureNotesService extends ServiceDefinition
         $manage = array_values(array_diff($this->allMethods(), self::TUI_ONLY));
 
         return [
-            'cli' => $manage,
+            // Approving access is for the dashboard's Access tab only (SECURITY.md 8a).
+            'cli' => array_values(array_diff($manage, self::DASHBOARD_ONLY)),
             'dashboard' => $manage,
             'viewer' => [...self::VIEWER, 'status', 'subscribe', 'unsubscribe'],
             'mcp' => [...self::MCP, 'status', 'subscribe', 'unsubscribe'],
@@ -103,6 +108,7 @@ final class SecureNotesService extends ServiceDefinition
             new TuiMethods($this->state),
             new NotesMethods($this->state),
             new TemplateMethods($this->state),
+            new AccessMethods($this->state),
         ];
     }
 
@@ -166,6 +172,7 @@ final class SecureNotesService extends ServiceDefinition
     public function disconnected(Connection $connection, Service $service): void
     {
         (new TuiMethods($this->state))->gone($connection, $service);
+        $this->state->forgetAccessOf($connection->id);
     }
 
     public function client(array $identity, bool $autostart = true): ServiceClient

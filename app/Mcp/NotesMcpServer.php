@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Mcp;
 
+use App\Mcp\Tools\AccessRequest;
+use App\Mcp\Tools\AccessStatus;
 use App\Mcp\Tools\NotesCreate;
 use App\Mcp\Tools\NotesDelete;
 use App\Mcp\Tools\NotesGet;
@@ -45,6 +47,8 @@ final class NotesMcpServer extends Server
         NotesRowsDelete::class,
         ProjectInfo::class,
         ProjectInfoUpdate::class,
+        AccessRequest::class,
+        AccessStatus::class,
     ];
 
     protected string $name = 'securenotes';
@@ -73,6 +77,12 @@ final class NotesMcpServer extends Server
         `project_info` reads the project's info fields. `project_info_update` changes fields in two calls: the first
         only returns a preview and a `confirmation`. Show the preview to the user and call again with the same
         `values` and that `confirmation` only after they agree.
+
+        Only when the user tells you to, `access_request` asks them for an access token to one project for a while
+        (`duration` 8h, 1d or what they said). Tell the user the code it returns; they approve it in the dashboard.
+        With the token you read the project and its linked spaces without its TUI, and write only in write-linked
+        spaces (unreviewed, as always). Never request a token on your own, also not when a project is locked: tell the
+        user instead. `access_status` shows what you hold.
         MARKDOWN;
 
     protected array $capabilities = [
@@ -80,6 +90,9 @@ final class NotesMcpServer extends Server
     ];
 
     protected array $tools = self::TOOLS;
+
+    /** Every tool on one page of tools/list (laravel/mcp pages at 15), for clients that do not follow nextCursor. */
+    public int $defaultPaginationLength = 50;
 
     protected function boot(): void
     {

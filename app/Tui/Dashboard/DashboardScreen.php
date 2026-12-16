@@ -23,7 +23,7 @@ final class DashboardScreen
 
         return new TabbedViewer(
             'SecureNotesMcp · dashboard',
-            fn (): array => [new ContainersTab($data, $launcher, $suspend), new TemplatesTab($data), new SecurityTab($data)],
+            fn (): array => [new ContainersTab($data, $launcher, $suspend), new AccessTab($data), new TemplatesTab($data), new SecurityTab($data)],
             $data->message,
             $timing,
             new KeyringGate($data),

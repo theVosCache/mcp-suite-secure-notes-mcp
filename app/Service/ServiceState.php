@@ -4,15 +4,20 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Access\AccessRequest;
+use App\Access\AccessToken;
 use App\Actions\Containers\OpenContainer;
 use App\Containers\ContainerSession;
 use App\Containers\ContainerStore;
+use App\Containers\Keypairs;
 use App\Crypto\CryptoService;
 use App\Data\ContainerConfig;
 use App\Enums\ContainerKind;
 use App\Handover\RunKey;
 use App\Support\CallLog;
 use App\Support\ServiceLog;
+use App\Vault\ReadOnlyVault;
+use App\Vault\VaultFactory;
 use Closure;
 use TheVosCache\McpSuite\Service\Server\Call;
 use TheVosCache\McpSuite\Service\Server\Deferred;
@@ -38,6 +43,15 @@ final class ServiceState
     private array $waiting = [];
 
     private int $nextWaiting = 0;
+
+    /** @var array<string, AccessRequest> requests for access waiting for the user, by id */
+    public array $requests = [];
+
+    /** @var array<string, AccessToken> approved access tokens, by id */
+    public array $tokens = [];
+
+    /** @var array<string, ContainerSession> sessions opened for one call with an access token's keys, by "kind:slug" */
+    private array $callSessions = [];
 
     /** @var list<string> problems found at start, shown in status */
     public array $problems = [];
@@ -98,6 +112,16 @@ final class ServiceState
     public function allHeld(): array
     {
         return $this->held;
+    }
+
+    /**
+     * The unlocked session of a container: held for a TUI, or opened for the current call with an access token.
+     */
+    public function sessionOf(ContainerConfig $config): ?ContainerSession
+    {
+        $held = $this->held($config);
+
+        return $held instanceof HeldContainer ? $held->session : ($this->callSessions[self::keyOf($config->kind->value, $config->slug)] ?? null);
     }
 
     public function isLocked(ContainerConfig $config): bool
@@ -293,6 +317,10 @@ final class ServiceState
     {
         $configs = $space instanceof ContainerConfig ? [$base, $space] : [$base];
         $target = $space ?? $base;
+        $token = $this->accessTokenFor($call, $base);
+        if ($token instanceof AccessToken) {
+            return $this->runWithAccess($call, $token, $configs, $base, $target, $work);
+        }
         $run = function () use ($call, $configs, $base, $target, $work): array {
             $held = $this->held($base);
             $session = $held instanceof HeldContainer ? $held->session : resolve(OpenContainer::class)->execute($base);
@@ -404,15 +432,163 @@ final class ServiceState
         return new ServiceError('locked', "The {$config->kind->value} '{$config->name}' is locked: ask the user to open it in its TUI (securenotes {$config->kind->value} {$config->slug}) and unlock it.");
     }
 
-    private function logCall(Call $call, ContainerConfig $config, bool $ok): void
+    private function logCall(Call $call, ContainerConfig $config, bool $ok, ?string $access = null): void
     {
         if ($call->connection->kind === 'mcp') {
-            $this->calls->write((string) $call->connection->name, $call->method, self::keyOf($config->kind->value, $config->slug), $ok);
+            $this->calls->write((string) $call->connection->name, $call->method, self::keyOf($config->kind->value, $config->slug), $ok, $access);
         }
+    }
+
+    /**
+     * The access token an `mcp` call brings keys for (decision 9): its connection's token for this project, not
+     * expired. Null when the call brings no keys. A call with keys but no valid token is refused.
+     */
+    private function accessTokenFor(Call $call, ContainerConfig $base): ?AccessToken
+    {
+        $keys = $call->params['access_keys'] ?? null;
+        if ($call->connection->kind !== 'mcp' || ! is_array($keys) || $keys === []) {
+            return null;
+        }
+        $this->forgetExpired();
+        foreach ($this->tokens as $token) {
+            if ($token->connection === $call->connection->id && $token->projectId === $base->id) {
+                return $token;
+            }
+        }
+
+        $this->logCall($call, $base, false);
+
+        throw ServiceError::refused('Your access token for this project has ended, was revoked, or was never approved: ask the user.');
+    }
+
+    /**
+     * Run a call with the keys its MCP process sent: for each container the token opens and that is locked, a session
+     * for this call only (the project read-only, a space by its link's mode now), wiped when the call ends. A
+     * container a TUI holds is used as it is.
+     *
+     * @param  list<ContainerConfig>  $configs
+     * @param  Closure(ContainerSession): array<string, mixed>  $work
+     * @return array<string, mixed>
+     */
+    private function runWithAccess(Call $call, AccessToken $token, array $configs, ContainerConfig $base, ContainerConfig $target, Closure $work): array
+    {
+        /** @var array<string, mixed> $keys */
+        $keys = $call->params['access_keys'];
+        $opened = [];
+        try {
+            // Only what the call uses: the base and its target space; the index reads every linked space.
+            $needed = $call->method === 'notes.index' ? [$base, ...$this->linkedSpacesOf($base)] : $configs;
+            foreach ($needed as $config) {
+                $raw = $keys[$config->id] ?? null;
+                if (! is_string($raw) || $this->held($config) instanceof HeldContainer || ! $config->isEncrypted()) {
+                    continue;
+                }
+                if (! $token->opens($config->id, $config->vaultGeneration)) {
+                    // Approved for another vault generation (a protection change made a new key since): it stays
+                    // shut. A space the index only reads shows as locked; the project or the call's own target refuses.
+                    if ($config !== $base && $config !== $target) {
+                        continue;
+                    }
+                    $this->logCall($call, $target, false, $token->id);
+
+                    throw ServiceError::refused("Your access token no longer opens '{$config->name}' (its protection changed): ask the user for a new access token.");
+                }
+                $key = base64_decode($raw, true);
+                if ($key === false || ! $this->keyOpens($config, $key)) {
+                    $this->logCall($call, $target, false, $token->id);
+
+                    throw ServiceError::refused("The key sent for '{$config->name}' does not open it: ask the user for a new access token.");
+                }
+                $vault = resolve(VaultFactory::class)->open($config, $key);
+                $link = $config->isSpace() ? $config->linkFor($base->id) : null;
+                if (! $config->isSpace() || $link === null || ! $link->mode->allowsWrite()) {
+                    $vault = new ReadOnlyVault($vault, $config->isSpace()
+                        ? "The project may only read the space '{$config->name}'."
+                        : "The project's own notes and info are never written with an access token: ask the user to open the project in its TUI.");
+                }
+                $session = new ContainerSession($config, $vault, $key);
+                $this->callSessions[self::keyOf($config->kind->value, $config->slug)] = $session;
+                $opened[] = $session;
+                $this->crypto->wipe($key);
+            }
+            foreach ($configs as $config) {
+                if ($config->isEncrypted() && ! $this->sessionOf($config) instanceof ContainerSession) {
+                    $this->logCall($call, $target, false, $token->id);
+
+                    throw $this->lockedError($config);
+                }
+            }
+            foreach ($configs as $config) {
+                $this->touch($config);
+            }
+            $session = $this->sessionOf($base) ?? resolve(OpenContainer::class)->execute($base);
+            try {
+                $result = $work($session);
+                $this->logCall($call, $target, true, $token->id);
+
+                return $result;
+            } catch (ServiceError $error) {
+                $this->logCall($call, $target, false, $token->id);
+
+                throw $error;
+            }
+        } finally {
+            foreach ($opened as $session) {
+                $session->close();
+            }
+            $this->callSessions = [];
+        }
+    }
+
+    /**
+     * Whether a key is the container's master key: its keypair's secret half is encrypted with it (authenticated), so
+     * a wrong key fails before it can write anything.
+     */
+    private function keyOpens(ContainerConfig $config, string $key): bool
+    {
+        if ($config->keypair === null) {
+            return false;
+        }
+        $secret = resolve(Keypairs::class)->secretKey($config->keypair, $key);
+        if ($secret === null) {
+            return false;
+        }
+        $this->crypto->wipe($secret);
+
+        return true;
+    }
+
+    /**
+     * @return list<ContainerConfig>
+     */
+    private function linkedSpacesOf(ContainerConfig $project): array
+    {
+        return array_values(array_filter($this->store()->spaces(), fn (ContainerConfig $space): bool => $space->linkFor($project->id) !== null));
+    }
+
+    /**
+     * Drop requests older than 15 minutes and tokens past their end.
+     */
+    public function forgetExpired(): void
+    {
+        $now = ($this->now)();
+        $this->requests = array_filter($this->requests, fn (AccessRequest $request): bool => $now - $request->createdAt < AccessRequest::LIFETIME);
+        $this->tokens = array_filter($this->tokens, fn (AccessToken $token): bool => $now < $token->expiresAt);
+    }
+
+    /**
+     * An MCP connection went away: its requests and tokens go with it.
+     */
+    public function forgetAccessOf(int $connection): void
+    {
+        $this->requests = array_filter($this->requests, fn (AccessRequest $request): bool => $request->connection !== $connection);
+        $this->tokens = array_filter($this->tokens, fn (AccessToken $token): bool => $token->connection !== $connection);
     }
 
     public function shutdown(Service $service): void
     {
+        $this->requests = [];
+        $this->tokens = [];
         $this->refuseWaiting();
         $this->wipeAll($service, 'stopping');
         $this->runKey?->wipe();

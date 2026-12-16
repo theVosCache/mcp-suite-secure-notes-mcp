@@ -267,12 +267,7 @@ final readonly class NotesMethods implements Handler
             if ($link === null) {
                 continue;
             }
-            $held = $this->state->held($space);
-            $session = match (true) {
-                $held instanceof HeldContainer => $held->session,
-                ! $space->isEncrypted() => resolve(OpenContainer::class)->execute($space),
-                default => null,
-            };
+            $session = $this->state->sessionOf($space) ?? ($space->isEncrypted() ? null : resolve(OpenContainer::class)->execute($space));
             $spaces[] = new LinkedSpace($space->slug, $space->name, $link->mode, $session);
         }
 

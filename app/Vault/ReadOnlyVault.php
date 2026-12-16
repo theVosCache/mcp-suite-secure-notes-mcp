@@ -17,6 +17,14 @@ final readonly class ReadOnlyVault implements Vault
         private string $refusal,
     ) {}
 
+    /**
+     * The vault it guards, so a session that closes can wipe its key.
+     */
+    public function inner(): Vault
+    {
+        return $this->vault;
+    }
+
     public function read(string $id): ?string
     {
         return $this->vault->read($id);

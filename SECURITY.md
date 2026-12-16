@@ -8,9 +8,8 @@ process per container (section 8).
 
 Status: **designed and implemented by one developer with an AI assistant. It has not been reviewed by an independent
 security expert.** A review after the build is planned (decision 17 of `docs/plan/secure_notes.md` in the workspace).
-Built so far: phases 1 to 6 of the build plan (the crypto, the service, containers, links, unlocking, the notes,
-review and project info in the service, the MCP server, the dashboard and the container TUIs). Access tokens come in
-phase 7.
+Built so far: phases 1 to 7 of the build plan (the crypto, the service, containers, links, unlocking, the notes,
+review and project info in the service, the MCP server, the dashboard, the container TUIs and access tokens).
 
 Code to read alongside this page: `app/Crypto/CryptoService.php`, `app/Vault/*`, `app/Keyring/*`,
 `app/Containers/*`, `app/Unlock/*`, `app/Handover/*`, `app/Service/*`, `app/Client/*`.
@@ -120,10 +119,10 @@ Each item is one file in `vault.<generation>/` of the container's folder.
   random master key** (or none), read back and compared, and only then the config is rewritten atomically to point
   at it. Anything that fails before that rewrite leaves the old vault and config untouched. The old generation is
   deleted afterwards (and orphaned generations are removed the next time the container is opened). The keypair is
-  kept and its secret half moved to the new master key; going to `none` drops it. **Access tokens** that held the old
-  key get the new one sealed to their public key right after the config switch (`VaultMigrator::resealTokens`), so
-  they keep working. That is a separate file write after the switch, so a call in between fails (the project answers
-  that the token no longer opens it, a space reads as locked) and works again on the next call. Going to `none` drops a project's tokens and a space's seal.
+  kept and its secret half moved to the new master key; going to `none` drops it. An **access token** approved before
+  a protection change no longer opens that container: the service checks each key it gets against the vault generation
+  the token was approved for and against the container's keypair (the secret half is encrypted with the master key, so
+  a wrong key fails before anything is written). The AI asks for a new token.
 - **Change the keyring password:** rewrites the keyring's password record only. In password AND key mode the key is
   touched once, because its secret is part of the new record. No container changes.
 - **Change an own password:** rewrites that container's password record only.
@@ -226,6 +225,39 @@ the dashboard manage. The client name is what the client reported; it is logged,
 `locked`, wipes every master key and the run key, and removes its socket. A crash or SIGKILL loses the keys with the
 process.
 
+## 8a. Access tokens
+
+Decision 9: mdvrc's model, with the keys sent per call.
+
+- **Asking.** Only when the user tells it to, an AI calls `access_request` (project, duration such as `8h` or `1d`,
+  no maximum, reason). The MCP process makes a fresh X25519 key pair, keeps the **secret half in its memory only**, and
+  sends the public half; the service keeps the request in memory with a 6-character code, for at most 15 minutes or
+  until that MCP connection goes away. One request per session can wait. The tool, the server instructions and the
+  skill say "only when the user asked"; the service cannot check that, so the approval is the real gate.
+- **Approving.** In the dashboard's Access tab only, which shows the code, the client name (self-reported, not
+  trusted), the project, the duration and the reason: the user approves only the code their AI showed. The dashboard
+  unlocks the keyring on a copy of `keyring.json` with the user's credentials (and the project's own password when it
+  has one), seals the project's master key and each linked keyring space's to the request's public key
+  (`sodium_crypto_box_seal`), sends the seals, and wipes the keyring and the keys. A linked space with its own password
+  is left out. The service checks each seal is for the project or a space linked to it.
+- **Fetching.** The MCP process fetches the seals once (`access.token`; the service forgets them after handing them
+  out), opens them with its secret key, keeps the master keys in memory and wipes the secret key.
+- **Using.** With every notes and project info call for that project the MCP process sends the keys
+  (`access_keys`). The service checks that this connection holds a token for this project that has not ended, opens
+  for **this call only** a session per container: the project read-only (`ReadOnlyVault`), each linked space by its
+  link's mode at that moment, and wipes the decoded keys and those sessions when the call ends. The base64 copies of
+  the keys in the request (in the service's and the MCP process's memory, and in socket buffers) are not wiped by the
+  tool; PHP frees them with the request. A container a TUI holds is used as it is. What an AI
+  writes through the project is unreviewed and checked, as always; the project's own notes and info are never written
+  with a token. The call log marks such calls with the token's id; the keys are never logged.
+- **Ending.** At its end time, when the user revokes it in the dashboard, or when the MCP connection goes away, the
+  token is dropped and calls with its keys are refused; the MCP process wipes its keys when a call is refused that way
+  and when it exits.
+
+What this does not give: expiry, revoke and read-only are this tool's rules, not cryptography; while a token lasts
+the MCP process holds the master keys and a modified process could keep them; **the keys cross the socket with every
+call** (same user, 0600, never logged); only a protection change (a new master key) really cuts such a process off.
+
 ## 9. Known limitations
 
 1. **No independent review** (planned, decision 17).
@@ -248,6 +280,8 @@ process.
     TUI and its AI sessions use it without the space's password.
 13. **libsodium is not a FIPS 140 validated module.**
 14. **The logs can be edited** by anyone with write access to the home.
+15. **Access tokens** hand an AI process the master keys for as long as they last, and send them over the socket with
+    each call (section 8a).
 
 ## 10. How to check the claims
 
