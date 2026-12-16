@@ -16,7 +16,10 @@ Download the `securenotes` PHAR from the latest release, put it on your `PATH` (
 securenotes setup
 ```
 
-Updates: `securenotes self-update`.
+Updates: `securenotes self-update` (it stops the service, which locks everything; unlock again in the TUIs).
+
+A release is made by pushing a version tag (such as `0.1.0`) on master: the release workflow tests, builds the PHAR,
+publishes it with that version's section of `CHANGELOG.md`, and commits the raised build number back.
 
 ## Use it yourself
 
