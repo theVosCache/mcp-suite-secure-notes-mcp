@@ -14,11 +14,16 @@ use TheVosCache\McpSuite\Common\Support\AtomicFile;
  * authenticated data, so a file copied under another id fails to decrypt.
  *
  * It keeps its own copy of the master key (PHP copies a string when another holder wipes its own), so locking or
- * closing a session wipes this copy too (wipe()); after that it refuses everything.
+ * closing a session wipes this copy too (wipe()); after that it refuses everything, like LockedVault: read, write,
+ * delete, ids and version all throw SessionLocked, so a kept reference can neither read nor change the notes.
  */
 final class EncryptedVault implements Vault
 {
-    use StoresItemFiles;
+    use StoresItemFiles {
+        delete as private deleteFile;
+        ids as private fileIds;
+        version as private fileVersion;
+    }
 
     private const string MAGIC = 'SNV1';
 
@@ -48,6 +53,7 @@ final class EncryptedVault implements Vault
 
     public function read(string $id): ?string
     {
+        $key = $this->key();
         ItemId::assertValid($id);
 
         $path = $this->path($id);
@@ -60,7 +66,30 @@ final class EncryptedVault implements Vault
             throw DecryptionFailed::make();
         }
 
-        return $this->crypto->decrypt(substr($contents, strlen(self::MAGIC)), $this->key(), $id);
+        return $this->crypto->decrypt(substr($contents, strlen(self::MAGIC)), $key, $id);
+    }
+
+    public function delete(string $id): void
+    {
+        $this->key();
+        $this->deleteFile($id);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function ids(): array
+    {
+        $this->key();
+
+        return $this->fileIds();
+    }
+
+    public function version(): string
+    {
+        $this->key();
+
+        return $this->fileVersion();
     }
 
     public function write(string $id, string $content): void

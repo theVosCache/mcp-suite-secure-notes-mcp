@@ -22,6 +22,9 @@ trait StoresItemFiles
         }
     }
 
+    /**
+     * @return list<string>
+     */
     public function ids(): array
     {
         if (! is_dir($this->directory)) {
