@@ -1,0 +1,114 @@
+name: Release the PHAR
+
+# Pushing a version tag (such as 0.1.0, semantic versioning) on master tests securenotes, builds the PHAR (its
+# version is the tag, with the date rule as build number) and publishes it as a GitHub release: the asset
+# `securenotes`, with that version's section of CHANGELOG.md as the notes. `securenotes self-update` downloads it.
+# Run it by hand to build the PHAR as a download without releasing anything.
+on:
+  push:
+    tags:
+      - '*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: The version
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/master; then
+              echo "::error::Tag ${GITHUB_REF_NAME} (${GITHUB_SHA}) is not on master; refusing to release."
+              exit 1
+            fi
+            version="${GITHUB_REF_NAME#v}"
+            if ! [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} is not a version such as 0.1.0 or 1.2.0-beta.1; refusing to release."
+              exit 1
+            fi
+            echo "VERSION=${version}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pcntl, posix, sockets, sodium
+          ini-values: phar.readonly=0
+          coverage: none
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Test
+        run: ./vendor/bin/pest
+
+      - name: Build the PHAR
+        run: php securenotes build
+
+      - name: Check the PHAR
+        run: |
+          set -euo pipefail
+          ./builds/securenotes --version | tee /dev/stderr | grep -qF "securenotes ${VERSION}"
+          # A fresh home: everything but setup, build and help refuses until setup ran.
+          export HOME="$(mktemp -d)"
+          refused="$(./builds/securenotes status 2>&1 || true)"
+          grep -q 'not set up yet' <<< "${refused}"
+          ./builds/securenotes setup --timezone=UTC --no-interaction
+          ./builds/securenotes status
+          ./builds/securenotes stop
+
+      - name: Keep the PHAR (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: securenotes
+          path: builds/securenotes
+          retention-days: 7
+
+      - name: Release notes from CHANGELOG.md
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          awk -v v="${VERSION}" '$0 ~ "^## \\[" v "\\]" {f=1; next} f && (/^## \[/ || /^\[[^]]+\]: /) {exit} f' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section '## [${VERSION}]'. Move the Unreleased notes under it before tagging."
+            exit 1
+          fi
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" builds/securenotes --title "securenotes ${VERSION}" --notes-file notes.md --verify-tag
+
+      # The build raised builds/.build-number; commit it to master, so the next build (here or local) counts on from
+      # it instead of repeating the number. master may have moved since the tag: the commit goes on its latest state.
+      - name: Commit the build number
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          number="$(cat builds/.build-number)"
+          git fetch --quiet origin master
+          git checkout --quiet -B master origin/master
+          printf '%s\n' "${number}" > builds/.build-number
+          if git diff --quiet -- builds/.build-number; then
+            echo "builds/.build-number is already ${number}."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add builds/.build-number
+          git commit --quiet -m "chore: build number ${number} (${GITHUB_REF_NAME}) [skip ci]"
+          git push --quiet origin master

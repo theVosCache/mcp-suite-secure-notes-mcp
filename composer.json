@@ -1,0 +1,87 @@
+{
+    "name": "thevoscache/mcp-suite-secure-notes-mcp",
+    "description": "SecureNotesMcp (securenotes): encrypted notes in projects and spaces, with an MCP server, a dashboard, TUIs and a CLI on one service.",
+    "keywords": [
+        "cli",
+        "mcp",
+        "notes",
+        "encryption",
+        "laravel zero"
+    ],
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": "^8.3",
+        "ext-sodium": "*",
+        "illuminate/translation": "^13.48",
+        "illuminate/validation": "^13.48",
+        "laravel-zero/foundation": "^13.23",
+        "laravel-zero/framework": "^13.0",
+        "laravel/mcp": "^1.4",
+        "thevoscache/mcp-suite-common": "^0.2",
+        "thevoscache/mcp-suite-service": "^0.1.2",
+        "thevoscache/mcp-suite-tui": "^0.2"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.30.4",
+        "mockery/mockery": "^1.6.12",
+        "pestphp/pest": "^4.7.8 || ^5.0.3",
+        "larastan/larastan": "^3.0",
+        "rector/rector": "^2.0",
+        "driftingly/rector-laravel": "^2.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "app/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "preferred-install": "dist",
+        "sort-packages": true,
+        "optimize-autoloader": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        },
+        "platform": {
+            "php": "8.3.0"
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "bin": [
+        "securenotes"
+    ],
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/theVosCache/mcp-suite-package-common.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/theVosCache/mcp-suite-package-service.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/theVosCache/mcp-suite-package-tui.git"
+        }
+    ],
+    "scripts": {
+        "lint": "pint --test",
+        "fix": "pint",
+        "analyse": "phpstan analyse --memory-limit=2G",
+        "refactor": "rector --dry-run",
+        "check": [
+            "@lint",
+            "@analyse",
+            "@refactor"
+        ],
+        "test": [
+            "@php vendor/bin/pest"
+        ]
+    }
+}
