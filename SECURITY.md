@@ -8,8 +8,8 @@ process per container (section 8).
 
 Status: **designed and implemented by one developer with an AI assistant. It has not been reviewed by an independent
 security expert.** A review after the build is planned (decision 17 of `docs/plan/secure_notes.md` in the workspace).
-Built so far: phases 1 to 4 of the build plan (the crypto, the service, containers, links, unlocking, and the notes,
-review and project info in the service). The MCP server, the TUIs and access tokens come in later phases.
+Built so far: phases 1 to 5 of the build plan (the crypto, the service, containers, links, unlocking, the notes,
+review and project info in the service, and the MCP server). The TUIs and access tokens come in later phases.
 
 Code to read alongside this page: `app/Crypto/CryptoService.php`, `app/Vault/*`, `app/Keyring/*`,
 `app/Containers/*`, `app/Unlock/*`, `app/Handover/*`, `app/Service/*`, `app/Client/*`.
@@ -205,6 +205,10 @@ exact duplicates) and is refused, not stored, when one matches; the patterns cat
 changes are preview, then save: the confirmation lives in the service's memory as hashes only, bound to the method,
 the client name, the change and the info it was based on, works once and expires after 10 minutes. Events carry ids
 and kinds only, never note text.
+
+**The MCP server** (`securenotes mcp`, one per AI session, phase 5) is a thin client of kind `mcp`: every tool is one
+service call, it never reads a file in the home, holds no key, and writes nothing but the protocol to stdout. It keeps
+only the client name (as the client reported it) and the session's pick.
 
 **Client kinds** decide what each client may call (`app/Service/SecureNotesService.php`): an `mcp` client (an AI) can
 never call the keyring, container changes, `unlock` or `lock`; only a TUI (`viewer`) can open and unlock; the CLI and

@@ -1,0 +1,38 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Mcp\Tools;
+
+use App\Mcp\McpSession;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Laravel\Mcp\Request;
+use Laravel\Mcp\Response;
+use Laravel\Mcp\Server\Attributes\Description;
+use Laravel\Mcp\Server\Attributes\Name;
+use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
+use RuntimeException;
+
+#[Name('securenotes_info')]
+#[Description('Which securenotes version runs, where its data lives, and the project or space this session picked.')]
+#[IsReadOnly]
+final class SecureNotesInfo extends Tool
+{
+    public function schema(JsonSchema $schema): array
+    {
+        return [];
+    }
+
+    public function handle(Request $request, McpSession $session): Response
+    {
+        $picked = $session->target === null ? 'none (call target_use)' : "{$session->target['kind']} {$session->target['slug']}";
+        try {
+            $status = $session->call('status');
+        } catch (RuntimeException $exception) {
+            return Response::error('The securenotes service could not be reached: '.$exception->getMessage().' Tell the user.');
+        }
+
+        return Response::text("securenotes {$status['version']} (service pid {$status['pid']}), data in {$status['home']}; this session's pick: {$picked}.");
+    }
+}

@@ -21,6 +21,14 @@ final class Processes
     /** @var list<string> homes whose service may have been started detached */
     private static array $homes = [];
 
+    /**
+     * Remember a home whose service a process may start, so it is stopped after the test.
+     */
+    public static function track(string $home): void
+    {
+        self::$homes[] = $home;
+    }
+
     public static function binary(): string
     {
         return dirname(__DIR__, 2).'/securenotes';
