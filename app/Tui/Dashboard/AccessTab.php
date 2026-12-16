@@ -128,7 +128,8 @@ final class AccessTab extends ListTab
 
                 return false;
             }
-            if (is_array($this->dashboard->keyring)) {
+            $needsKeyring = array_filter($targets, fn (ContainerConfig $target): bool => $target->protection === Protection::Keyring) !== [];
+            if ($needsKeyring && is_array($this->dashboard->keyring)) {
                 $store = KeyringStore::inMemory(resolve(ContainerPaths::class), KeyringConfig::fromArray($this->dashboard->keyring));
                 $keyring = (new Keyring($store, resolve(UnlockService::class), resolve(Keypairs::class), $crypto))->unlock($typed === '' ? UnlockCredentials::hardware() : UnlockCredentials::typed($typed));
             }

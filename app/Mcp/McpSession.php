@@ -76,8 +76,13 @@ final class McpSession
     public function accessStatus(): array
     {
         $this->collectToken();
+        $status = $this->call('access.status');
+        if (($status['waiting'] ?? []) === []) {
+            // Denied, expired or gone with a service restart: the request's key pair is not needed any more.
+            $this->forgetRequest();
+        }
 
-        return [...$this->call('access.status'), 'holding_keys_for' => $this->keys === [] ? null : $this->tokenProject];
+        return [...$status, 'holding_keys_for' => $this->keys === [] ? null : $this->tokenProject];
     }
 
     public function __destruct()
@@ -142,6 +147,10 @@ final class McpSession
         }
         $answer = $this->service->call('access.token');
         if (($answer['seals'] ?? []) === []) {
+            if (($this->service->call('access.status')['waiting'] ?? []) === []) {
+                $this->forgetRequest();
+            }
+
             return;
         }
         $this->forgetKeys();

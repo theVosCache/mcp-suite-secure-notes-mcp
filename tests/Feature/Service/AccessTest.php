@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Client\KeyringEditor;
+use App\Client\OwnRecords;
 use App\Client\Unlocker;
 use App\Containers\ContainerKeys;
 use App\Containers\ContainerSession;
@@ -12,14 +13,21 @@ use App\Enums\ContainerKind;
 use App\Exceptions\SessionLocked;
 use App\Keyring\Keyring;
 use App\Mcp\McpSession;
+use App\Tui\Dashboard\AccessTab;
+use App\Tui\Dashboard\DashboardData;
 use App\Unlock\UnlockCredentials;
 use App\Vault\ReadOnlyVault;
+use PhpTui\Term\Event\CharKeyEvent;
+use PhpTui\Term\KeyCode;
+use PhpTui\Term\KeyModifiers;
 use Tests\Support\InProcess;
+use Tests\Support\InProcessBackend;
 use Tests\Support\RecordingCaller;
 use TheVosCache\McpSuite\Service\Client\ServiceClient;
 use TheVosCache\McpSuite\Service\Server\Call;
 use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
+use TheVosCache\McpSuite\Tui\Testing\Keys;
 
 beforeEach(function (): void {
     $this->svc = new InProcess;
@@ -142,8 +150,12 @@ it('stops opening a space with an old key after its protection changed, so nothi
     $viewer->call('container.protection', ['kind' => 'space', 'slug' => 'team', 'protection' => 'keyring']);
     $viewer->client->disconnect();
 
-    expect(fn () => $this->ai->call('notes.create', ['access_keys' => $keys, 'space' => 'team', 'title' => 'Late', 'summary' => 'x', 'body' => 'y']))->toThrow(ServiceError::class, 'locked');
+    expect(fn () => $this->ai->call('notes.create', ['access_keys' => $keys, 'space' => 'team', 'title' => 'Late', 'summary' => 'x', 'body' => 'y']))->toThrow(ServiceError::class, 'no longer opens');
     expect(glob($this->home.'/spaces/team/vault.3/*'))->toBe([]);
+
+    // The index still works: the changed space only shows as locked.
+    $index = $this->ai->call('notes.index', ['access_keys' => $keys]);
+    expect(collect($index['spaces'])->firstWhere('slug', 'team'))->toMatchArray(['locked' => true]);
 });
 
 it('refuses a key that does not open the container', function (): void {
@@ -195,4 +207,91 @@ it('keeps the waiting request\'s key pair when a second request is refused', fun
     $this->dashboard->call('access.approve', ['id' => $first['code'], 'seals' => [$config->id => $seal]]);
 
     expect($session->accessStatus()['holding_keys_for'])->toBe('acme');
+});
+
+it('writes refused token calls to the call log', function (): void {
+    $keys = approvedKeys($this, $this->ai);
+    $other = $this->svc->client('mcp', 'replayer');
+    $other->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    expect(fn () => $other->call('notes.index', ['access_keys' => $keys]))->toThrow(ServiceError::class);
+
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $bad = $keys;
+    $bad[app(ContainerStore::class)->find('acme')->id] = base64_encode(random_bytes(32));
+    expect(fn () => $this->ai->call('notes.index', ['access_keys' => $bad]))->toThrow(ServiceError::class);
+
+    $lines = array_map(fn (string $line): array => json_decode($line, true), explode("\n", trim((string) file_get_contents($this->home.'/log.jsonl'))));
+    expect($lines[0])->toMatchArray(['client' => 'replayer', 'ok' => false, 'target' => 'project:acme'])
+        ->and($lines[1])->toMatchArray(['client' => 'claude-code', 'ok' => false])
+        ->and($lines[1])->toHaveKey('access');
+});
+
+it('says the token no longer opens a project after its protection changed, so the AI asks again and drops its keys', function (): void {
+    $keys = approvedKeys($this, $this->ai);
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $tui = new Unlocker($viewer = $this->svc->client('viewer'));
+    $tui->open('project', 'acme');
+    $tui->unlock(UnlockCredentials::typed('keyring password'));
+    $viewer->call('container.protection', ['kind' => 'project', 'slug' => 'acme', 'protection' => 'none']);
+    $viewer->call('container.protection', ['kind' => 'project', 'slug' => 'acme', 'protection' => 'keyring']);
+    $viewer->client->disconnect();
+
+    expect(fn () => $this->ai->call('notes.index', ['access_keys' => $keys]))->toThrow(ServiceError::class, 'no longer opens');
+});
+
+it('drops its keys in the MCP session when the token no longer opens the project', function (): void {
+    $session = new McpSession(app(ServiceDefinition::class));
+    $bridge = $this->ai;
+    (fn () => $this->service = new class($bridge) extends ServiceClient
+    {
+        public function __construct(private RecordingCaller $caller) {}
+
+        public function call(string $method, array $params = [], float $timeout = 15.0): array
+        {
+            return $this->caller->call($method, $params);
+        }
+    })->call($session);
+    $first = $session->requestAccess('acme', '8h', 'read');
+    $listed = collect($this->dashboard->call('access.list')['requests'])->firstWhere('code', $first['code']);
+    $keyring = app(Keyring::class)->unlock(UnlockCredentials::typed('keyring password'));
+    $config = app(ContainerStore::class)->find('acme');
+    $seal = base64_encode($this->crypto->seal((string) app(ContainerKeys::class)->masterKey($config, $keyring), base64_decode($listed['public_key'])));
+    $keyring->wipe();
+    $this->dashboard->call('access.approve', ['id' => $first['code'], 'seals' => [$config->id => $seal]]);
+    $session->target = ['kind' => 'project', 'slug' => 'acme'];
+    $this->ai->call('session.use', $session->target);
+    expect($session->accessStatus()['holding_keys_for'])->toBe('acme');
+
+    $tui = new Unlocker($viewer = $this->svc->client('viewer'));
+    $tui->open('project', 'acme');
+    $tui->unlock(UnlockCredentials::typed('keyring password'));
+    $viewer->call('container.protection', ['kind' => 'project', 'slug' => 'acme', 'protection' => 'none']);
+    $viewer->call('container.protection', ['kind' => 'project', 'slug' => 'acme', 'protection' => 'keyring']);
+    $viewer->client->disconnect();
+
+    expect(fn () => $session->call('notes.index'))->toThrow(ServiceError::class, 'no longer opens')
+        ->and($session->accessStatus()['holding_keys_for'])->toBeNull();
+});
+
+it('approves a project with its own password without touching the keyring or a security key', function (): void {
+    $records = OwnRecords::make('own password');
+    $this->cli->call('container.create', ['name' => 'Private', 'kind' => 'project', 'protection' => 'own', 'encryption' => $records['encryption'], 'keypair' => $records['keypair']]);
+    $pair = $this->crypto->generateKeypair();
+    $request = $this->ai->call('access.request', ['project' => 'private', 'duration' => '1h', 'public_key' => base64_encode($pair['public'])]);
+
+    $data = new DashboardData(new InProcessBackend($this->svc->client('dashboard')));
+    $data->tick();
+    $tab = new AccessTab($data);
+    Keys::type($tab, 'a');
+    Keys::press($tab, KeyCode::Tab);
+    Keys::type($tab, 'own password');
+    $tab->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+
+    expect($this->dashboard->call('access.list')['tokens'])->toHaveCount(1)
+        ->and($request['code'])->not->toBe('');
+});
+
+it('refuses access approvals to the CLI', function (): void {
+    expect($this->cli->client->error('access.list')['code'])->toBe('refused')
+        ->and($this->cli->client->error('access.approve', ['id' => 'x'])['code'])->toBe('refused');
 });

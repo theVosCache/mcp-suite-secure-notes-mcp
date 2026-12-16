@@ -456,6 +456,8 @@ final class ServiceState
             }
         }
 
+        $this->logCall($call, $base, false);
+
         throw ServiceError::refused('Your access token for this project has ended, was revoked, or was never approved: ask the user.');
     }
 
@@ -474,17 +476,27 @@ final class ServiceState
         $keys = $call->params['access_keys'];
         $opened = [];
         try {
-            foreach ([$base, ...$this->linkedSpacesOf($base)] as $config) {
+            // Only what the call uses: the base and its target space; the index reads every linked space.
+            $needed = $call->method === 'notes.index' ? [$base, ...$this->linkedSpacesOf($base)] : $configs;
+            foreach ($needed as $config) {
                 $raw = $keys[$config->id] ?? null;
                 if (! is_string($raw) || $this->held($config) instanceof HeldContainer || ! $config->isEncrypted()) {
                     continue;
                 }
                 if (! $token->opens($config->id, $config->vaultGeneration)) {
-                    // Approved for another vault generation (a protection change made a new key since): it stays shut.
-                    continue;
+                    // Approved for another vault generation (a protection change made a new key since): it stays
+                    // shut. A space the index only reads shows as locked; the project or the call's own target refuses.
+                    if ($config !== $base && $config !== $target) {
+                        continue;
+                    }
+                    $this->logCall($call, $target, false, $token->id);
+
+                    throw ServiceError::refused("Your access token no longer opens '{$config->name}' (its protection changed): ask the user for a new access token.");
                 }
                 $key = base64_decode($raw, true);
                 if ($key === false || ! $this->keyOpens($config, $key)) {
+                    $this->logCall($call, $target, false, $token->id);
+
                     throw ServiceError::refused("The key sent for '{$config->name}' does not open it: ask the user for a new access token.");
                 }
                 $vault = resolve(VaultFactory::class)->open($config, $key);
@@ -505,6 +517,9 @@ final class ServiceState
 
                     throw $this->lockedError($config);
                 }
+            }
+            foreach ($configs as $config) {
+                $this->touch($config);
             }
             $session = $this->sessionOf($base) ?? resolve(OpenContainer::class)->execute($base);
             try {

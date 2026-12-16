@@ -245,7 +245,9 @@ Decision 9: mdvrc's model, with the keys sent per call.
 - **Using.** With every notes and project info call for that project the MCP process sends the keys
   (`access_keys`). The service checks that this connection holds a token for this project that has not ended, opens
   for **this call only** a session per container: the project read-only (`ReadOnlyVault`), each linked space by its
-  link's mode at that moment, and wipes them when the call ends. A container a TUI holds is used as it is. What an AI
+  link's mode at that moment, and wipes the decoded keys and those sessions when the call ends. The base64 copies of
+  the keys in the request (in the service's and the MCP process's memory, and in socket buffers) are not wiped by the
+  tool; PHP frees them with the request. A container a TUI holds is used as it is. What an AI
   writes through the project is unreviewed and checked, as always; the project's own notes and info are never written
   with a token. The call log marks such calls with the token's id; the keys are never logged.
 - **Ending.** At its end time, when the user revokes it in the dashboard, or when the MCP connection goes away, the
