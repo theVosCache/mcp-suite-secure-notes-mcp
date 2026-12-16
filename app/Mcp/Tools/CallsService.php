@@ -35,7 +35,8 @@ trait CallsService
     }
 
     /**
-     * The arguments the AI gave, without empty ones.
+     * The arguments the AI gave. Only those left out (or null) are dropped: an explicit empty string means something
+     * (an empty folder moves a note out of its folder), and the service refuses empty values where they are wrong.
      *
      * @param  list<string>  $names
      * @return array<string, mixed>
@@ -45,7 +46,7 @@ trait CallsService
         $arguments = [];
         foreach ($names as $name) {
             $value = $request->get($name);
-            if ($value !== null && $value !== '') {
+            if ($value !== null) {
                 $arguments[$name] = $value;
             }
         }

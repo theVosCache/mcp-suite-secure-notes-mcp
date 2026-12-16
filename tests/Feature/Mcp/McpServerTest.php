@@ -170,3 +170,21 @@ it('installs its skill for Claude Code', function (): void {
         ->and((string) file_get_contents("{$folder}/securenotes/SKILL.md"))->toBe(SkillShowCommand::text())
         ->and(Tool::cli($this->home, ['skill:show'])->getOutput())->toContain('name: securenotes');
 });
+
+it('passes an explicit empty folder on, so a note moves out of its folder, and lets the service refuse an empty title', function (): void {
+    $this->tui = openAcme($this->home);
+    $session = new McpSession($this->home);
+    $session->initialize();
+    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $note = json_decode($session->text('notes_create', ['folder' => 'how-to', 'title' => 'Deploy', 'summary' => 'How to deploy.', 'body' => 'Run it.']), true)['note'];
+
+    $moved = json_decode($session->text('notes_update', ['id' => $note['id'], 'folder' => '']), true)['note'];
+    $fetched = json_decode($session->text('notes_get', ['id' => $note['id']]), true)['note'];
+    $emptyTitle = $session->call('notes_update', ['id' => $note['id'], 'title' => '']);
+
+    expect($note['folder'])->toBe('how-to')
+        ->and($moved['folder'] ?? null)->toBeNull()
+        ->and($fetched['folder'] ?? null)->toBeNull()
+        ->and($emptyTitle['isError'])->toBeTrue()
+        ->and(json_decode($session->text('notes_get', ['id' => $note['id']]), true)['note']['title'])->toBe('Deploy');
+});
