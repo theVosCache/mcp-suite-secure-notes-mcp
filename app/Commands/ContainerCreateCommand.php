@@ -15,6 +15,14 @@ abstract class ContainerCreateCommand extends ToolCommand
 {
     abstract protected function kind(): string;
 
+    /**
+     * @return array<string, string> more container.create parameters of this kind
+     */
+    protected function extraParams(): array
+    {
+        return [];
+    }
+
     public function handle(): int
     {
         $protection = (string) $this->option('protection');
@@ -24,6 +32,7 @@ abstract class ContainerCreateCommand extends ToolCommand
             return self::FAILURE;
         }
         $params = ['name' => (string) $this->argument('name'), 'kind' => $this->kind(), 'protection' => $protection];
+        $params += $this->extraParams();
         $recovery = null;
         if ($protection === 'own') {
             $password = $this->askNewPassword('Its own password (at least 8 characters)');
@@ -48,6 +57,12 @@ abstract class ContainerCreateCommand extends ToolCommand
             return self::FAILURE;
         }
         $this->info("Made {$this->kind()} {$result['container']['slug']}.");
+        if ($result['linked'] !== []) {
+            $this->line('Linked (read): '.implode(', ', $result['linked']).'.');
+        }
+        if ($result['missing'] !== []) {
+            $this->warn('The template links spaces that do not exist: '.implode(', ', $result['missing']).'.');
+        }
         if ($recovery !== null) {
             $this->line('Its recovery key, shown once. Write it down:');
             $this->line("  {$recovery}");

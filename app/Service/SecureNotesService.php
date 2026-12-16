@@ -27,18 +27,26 @@ final class SecureNotesService extends ServiceDefinition
     /** What a Unix socket path may hold (macOS: 104 bytes with the end), as the service package checks. */
     public const int MAX_SOCKET_PATH = 100;
 
-    /** What an AI's MCP server may call: never keyring, container changes, unlock or lock. */
-    public const array MCP = ['container.list', 'container.check'];
+    /** What an AI's MCP server may call: never keyring, container changes, unlock, lock or the review. */
+    public const array MCP = [
+        'container.list', 'container.check', 'session.use',
+        'notes.index', 'notes.list', 'notes.get', 'notes.create', 'notes.update', 'notes.delete',
+        'notes.rows.add', 'notes.row.update', 'notes.rows.delete',
+        'project_info.get', 'project_info.update',
+    ];
 
     /** What a container TUI may call. */
     public const array VIEWER = [
         'container.list', 'container.check', 'keyring.get',
         'tui.open', 'unlock', 'lock', 'tui.activity',
         'container.records.replace', 'container.protection',
+        'notes.index', 'notes.list', 'notes.get', 'notes.create', 'notes.update', 'notes.delete',
+        'notes.rows.add', 'notes.row.update', 'notes.rows.delete',
+        'project_info.get', 'project_info.update', 'review.list', 'review.approve', 'review.revert',
     ];
 
-    /** What only a TUI does: never the CLI or the dashboard. */
-    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity'];
+    /** What only a TUI (or an AI session, session.use) does: never the CLI or the dashboard. */
+    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'session.use'];
 
     public function __construct(private readonly ServiceState $state, private readonly string $version) {}
 
@@ -93,6 +101,8 @@ final class SecureNotesService extends ServiceDefinition
             new KeyringMethods($this->state),
             new ContainerMethods($this->state),
             new TuiMethods($this->state),
+            new NotesMethods($this->state),
+            new TemplateMethods($this->state),
         ];
     }
 

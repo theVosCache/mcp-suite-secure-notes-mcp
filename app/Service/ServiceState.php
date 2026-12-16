@@ -34,7 +34,7 @@ final class ServiceState
     /** @var array<string, int> the own TUI of a container: "kind:slug" => connection id */
     private array $tuis = [];
 
-    /** @var array<string, array<int, array{deferred: Deferred, run: Closure(): void}>> calls waiting for "kind:slug" */
+    /** @var array<int, array{deferred: Deferred, targets: list<array{kind: ContainerKind, slug: string}>, run: Closure(): void}> calls waiting for an unlock */
     private array $waiting = [];
 
     private int $nextWaiting = 0;
@@ -280,64 +280,75 @@ final class ServiceState
     }
 
     /**
-     * Run work on an unlocked container: now when it is plain or held; held for up to the wait time while a TUI that
-     * can unlock it is open (event call.held); else refused with `locked`. AI calls are written to the call log.
+     * Run work on unlocked containers: the base (whose session the work gets) and, for a call through a project on a
+     * linked space, that space too. Now when all are plain or held; held for up to the wait time while a TUI that can
+     * unlock each locked one is open (event call.held); else refused with `locked`. Every container the work uses is
+     * touched (idle lock), and AI calls are written to the call log with the container they worked on.
      *
      * @param  Closure(ContainerSession): array<string, mixed>  $work
+     * @param  ContainerConfig|null  $space  a linked space of $base the call works on
      * @return array<string, mixed>|Deferred
      */
-    public function whenUnlocked(Call $call, ContainerConfig $config, Closure $work): array|Deferred
+    public function whenUnlocked(Call $call, ContainerConfig $base, Closure $work, ?ContainerConfig $space = null): array|Deferred
     {
-        $run = function () use ($call, $config, $work): array {
-            $held = $this->held($config);
-            $session = $held instanceof HeldContainer ? $held->session : resolve(OpenContainer::class)->execute($config);
-            $this->touch($config);
+        $configs = $space instanceof ContainerConfig ? [$base, $space] : [$base];
+        $target = $space ?? $base;
+        $run = function () use ($call, $configs, $base, $target, $work): array {
+            $held = $this->held($base);
+            $session = $held instanceof HeldContainer ? $held->session : resolve(OpenContainer::class)->execute($base);
+            foreach ($configs as $config) {
+                $this->touch($config);
+            }
             try {
                 $result = $work($session);
-                $this->logCall($call, $config, true);
+                $this->logCall($call, $target, true);
 
                 return $result;
             } catch (ServiceError $error) {
-                $this->logCall($call, $config, false);
+                $this->logCall($call, $target, false);
 
                 throw $error;
             }
         };
 
-        if (! $this->isLocked($config)) {
+        $locked = array_values(array_filter($configs, $this->isLocked(...)));
+        if ($locked === []) {
             return $run();
         }
-        if (! $this->canBeUnlocked($config) || $this->waitSeconds <= 0) {
-            $this->logCall($call, $config, false);
+        foreach ($locked as $config) {
+            if (! $this->canBeUnlocked($config) || $this->waitSeconds <= 0) {
+                $this->logCall($call, $target, false);
 
-            throw $this->lockedError($config);
+                throw $this->lockedError($config);
+            }
         }
 
         $deferred = new Deferred;
-        $key = self::keyOf($config->kind->value, $config->slug);
         $id = ++$this->nextWaiting;
-        $this->waiting[$key][$id] = ['deferred' => $deferred, 'run' => function () use ($deferred, $run): void {
-            try {
-                $deferred->resolve($run());
-            } catch (ServiceError $error) {
-                $deferred->reject($error);
-            }
-        }];
-        $cancel = $call->service->timers()->after((float) $this->waitSeconds, function () use ($deferred, $config, $call): void {
-            $this->logCall($call, $config, false);
-            $deferred->reject($this->lockedError($config));
+        $this->waiting[$id] = [
+            'deferred' => $deferred,
+            'targets' => array_map(fn (ContainerConfig $config): array => ['kind' => $config->kind, 'slug' => $config->slug], $configs),
+            'run' => function () use ($deferred, $run): void {
+                try {
+                    $deferred->resolve($run());
+                } catch (ServiceError $error) {
+                    $deferred->reject($error);
+                }
+            },
+        ];
+        $first = $locked[0];
+        $cancel = $call->service->timers()->after((float) $this->waitSeconds, function () use ($deferred, $first, $target, $call): void {
+            $this->logCall($call, $target, false);
+            $deferred->reject($this->lockedError($first));
         });
         $deferred->onCancel($cancel);
         // Answered, timed out, or the client went away: the waiting call and its closures are let go at once.
-        $deferred->onCancel(function () use ($key, $id): void {
-            unset($this->waiting[$key][$id]);
-            if (($this->waiting[$key] ?? null) === []) {
-                unset($this->waiting[$key]);
-            }
+        $deferred->onCancel(function () use ($id): void {
+            unset($this->waiting[$id]);
         });
         $call->service->emit('call.held', [
-            'kind' => $config->kind->value,
-            'slug' => $config->slug,
+            'kind' => $first->kind->value,
+            'slug' => $first->slug,
             'client' => (string) $call->connection->name,
             'method' => $call->method,
         ]);
@@ -346,22 +357,21 @@ final class ServiceState
     }
 
     /**
-     * Run the calls that waited for containers that are unlocked now.
+     * Run the calls whose containers are all unlocked now.
      */
     public function resumeWaiting(): void
     {
-        foreach ($this->waiting as $key => $calls) {
-            [$kind, $slug] = explode(':', $key, 2);
-            $config = $this->find(ContainerKind::from($kind), $slug);
-            if (! $config instanceof ContainerConfig || $this->isLocked($config)) {
+        foreach ($this->waiting as $waiting) {
+            if ($waiting['deferred']->isDone()) {
                 continue;
             }
-            foreach ($calls as $waiting) {
-                if (! $waiting['deferred']->isDone()) {
-                    ($waiting['run'])();
+            foreach ($waiting['targets'] as $target) {
+                $config = $this->find($target['kind'], $target['slug']);
+                if (! $config instanceof ContainerConfig || $this->isLocked($config)) {
+                    continue 2;
                 }
             }
-            unset($this->waiting[$key]);
+            ($waiting['run'])();
         }
     }
 
@@ -370,10 +380,8 @@ final class ServiceState
      */
     public function refuseWaiting(): void
     {
-        foreach ($this->waiting as $calls) {
-            foreach ($calls as $waiting) {
-                $waiting['deferred']->reject(new ServiceError('locked', 'The service is stopping; everything is locked.'));
-            }
+        foreach ($this->waiting as $waiting) {
+            $waiting['deferred']->reject(new ServiceError('locked', 'The service is stopping; everything is locked.'));
         }
         $this->waiting = [];
     }
@@ -383,19 +391,12 @@ final class ServiceState
      */
     public function waitingEntries(): int
     {
-        return array_sum(array_map(count(...), $this->waiting));
+        return count($this->waiting);
     }
 
     public function waitingCount(): int
     {
-        $count = 0;
-        foreach ($this->waiting as $calls) {
-            foreach ($calls as $waiting) {
-                $count += $waiting['deferred']->isDone() ? 0 : 1;
-            }
-        }
-
-        return $count;
+        return count(array_filter($this->waiting, fn (array $waiting): bool => ! $waiting['deferred']->isDone()));
     }
 
     public function lockedError(ContainerConfig $config): ServiceError

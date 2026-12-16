@@ -12,6 +12,7 @@ it('makes a keyring, projects and spaces, links them and shows them, through the
     expect(Tool::cli($this->home, ['project:create', 'Acme'])->getOutput())->toContain('Made project acme')
         ->and(Tool::cli($this->home, ['space:create', 'Team', '--protection=none'])->getOutput())->toContain('Made space team')
         ->and(Tool::cli($this->home, ['project:create', 'Private', '--protection=own'], [], "own password\nown password\n")->getOutput())->toContain('Its recovery key')
+        ->and(Tool::cli($this->home, ['project:create', 'Client', '--template=conneqt'])->getOutput())->toContain('Made project client')->toContain('do not exist: conneqt')
         ->and(Tool::cli($this->home, ['link', 'acme', 'team', '--write'])->getOutput())->toContain('Linked team to acme (write)')
         ->and(Tool::cli($this->home, ['link', 'acme', 'team'])->getOutput())->toContain('(read)');
 

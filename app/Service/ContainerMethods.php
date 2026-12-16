@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Actions\Containers\ApplyTemplate;
 use App\Actions\Containers\DeleteContainer;
 use App\Actions\Containers\OpenContainer;
 use App\Actions\Containers\RenameContainer;
@@ -23,6 +24,7 @@ use App\Exceptions\DecryptionFailed;
 use App\Exceptions\KeyringUnavailable;
 use App\Handover\SealedHandover;
 use App\Keyring\Keyring;
+use App\Templates\TemplateStore;
 use App\Vault\VaultMigrator;
 use InvalidArgumentException;
 use TheVosCache\McpSuite\Service\Server\Call;
@@ -148,9 +150,16 @@ final readonly class ContainerMethods implements Handler
         }
 
         $this->state->store()->create($config);
+        $applied = null;
+        $template = $call->params['template'] ?? null;
+        if (is_string($template) && $template !== '' && $kind === ContainerKind::Project) {
+            $found = resolve(TemplateStore::class)->find($template) ?? throw ServiceError::notFound("There is no template '{$template}'.");
+            $applied = resolve(ApplyTemplate::class)->execute($config, $found);
+            $config = $applied['config'];
+        }
         $this->changed($call, $config, 'created');
 
-        return ['container' => $this->describe($config)];
+        return ['container' => $this->describe($config), 'linked' => $applied['linked'] ?? [], 'missing' => $applied['missing'] ?? []];
     }
 
     /**
