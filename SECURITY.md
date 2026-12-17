@@ -208,7 +208,9 @@ has open only with that viewer's code.
 - **Ended.** The code and every binding to it end when the viewer locks (Esc, the idle lock, `securenotes lock`,
   named or all, also for a container without a password), when the viewer's connection ends, when it makes a new
   code, and when the service stops. A dropped session ends alone. The next call of an ended session answers
-  `code_ended` with the reason, once; after that it has no pick. A new service run knows nothing of the old codes:
+  `code_ended` with the reason, once; after that it has no pick. The viewer is told by a `code.ended` event that names
+  the code's id (never the code), so a viewer without a password clears a code that `securenotes lock` ended; only an
+  unlock or the viewer's own request (`c`) makes a new one. A new service run knows nothing of the old codes:
   `securenotes mcp` says the code ended (`stopped`) itself.
 - **Limited.** Five wrong codes on one connection refuse codes there for a minute; thirty wrong codes in a minute
   across the service refuse every code for a minute and warn the open viewers (`code.limited`).
