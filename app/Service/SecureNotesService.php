@@ -130,26 +130,12 @@ final class SecureNotesService extends ServiceDefinition
 
         return [
             'home' => $this->state->home,
-            'keyring' => $keyring === null ? null : ['policy' => $this->policyOf($keyring), 'checked' => $this->keyringChecked()],
+            'keyring' => $keyring === null ? null : ['policy' => $this->policyOf($keyring), 'checked' => $this->state->keyringChecked()],
             'containers' => $containers,
             'codes' => $this->state->codes->summary(),
             'idle_lock_seconds' => $this->state->idleSeconds,
             'problems' => $this->state->problems,
         ];
-    }
-
-    /**
-     * Whether a client checked the keyring's public key this run (new keyring containers are sealed only then).
-     */
-    private function keyringChecked(): bool
-    {
-        try {
-            $this->state->requireVerifiedKeyring();
-        } catch (Throwable) {
-            return false;
-        }
-
-        return true;
     }
 
     /**

@@ -11,13 +11,14 @@ namespace App\Projects;
  */
 final class InfoRequests
 {
-    /** @var array<string, array{id: string, project: string, client: string, values: array<string, mixed>, base: string, summary: string}> */
+    /** @var array<string, array{id: string, project: string, client: string, values: array<string, mixed>, base: string, summary: string, changes: list<array<string, mixed>>}> */
     private array $requests = [];
 
     /**
      * @param  array<string, mixed>  $values
+     * @param  list<array<string, mixed>>  $changes  each changed field in full: label, before, after (as project_info shows them)
      */
-    public function add(string $projectId, string $client, array $values, string $base, string $summary): string
+    public function add(string $projectId, string $client, array $values, string $base, string $summary, array $changes = []): string
     {
         // One open request per project and client: a newer one replaces it.
         foreach ($this->requests as $id => $request) {
@@ -26,24 +27,24 @@ final class InfoRequests
             }
         }
         $id = 'ir-'.bin2hex(random_bytes(8));
-        $this->requests[$id] = ['id' => $id, 'project' => $projectId, 'client' => $client, 'values' => $values, 'base' => $base, 'summary' => $summary];
+        $this->requests[$id] = ['id' => $id, 'project' => $projectId, 'client' => $client, 'values' => $values, 'base' => $base, 'summary' => $summary, 'changes' => $changes];
 
         return $id;
     }
 
     /**
-     * @return list<array{id: string, client: string, summary: string}>
+     * @return list<array{id: string, client: string, summary: string, changes: list<array<string, mixed>>}>
      */
     public function of(string $projectId): array
     {
         return array_values(array_map(
-            fn (array $request): array => ['id' => $request['id'], 'client' => $request['client'], 'summary' => $request['summary']],
+            fn (array $request): array => ['id' => $request['id'], 'client' => $request['client'], 'summary' => $request['summary'], 'changes' => $request['changes']],
             array_filter($this->requests, fn (array $request): bool => $request['project'] === $projectId),
         ));
     }
 
     /**
-     * @return array{id: string, project: string, client: string, values: array<string, mixed>, base: string, summary: string}|null
+     * @return array{id: string, project: string, client: string, values: array<string, mixed>, base: string, summary: string, changes: list<array<string, mixed>>}|null
      */
     public function take(string $projectId, string $id): ?array
     {

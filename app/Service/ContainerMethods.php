@@ -23,7 +23,6 @@ use App\Enums\UnlockMethodType;
 use App\Exceptions\DecryptionFailed;
 use App\Exceptions\KeyringUnavailable;
 use App\Handover\SealedHandover;
-use App\Keyring\Keyring;
 use App\Templates\TemplateStore;
 use App\Vault\VaultMigrator;
 use InvalidArgumentException;
@@ -152,10 +151,9 @@ final readonly class ContainerMethods implements Handler
         $config = $this->state->store()->prepare($call->string('name'), $kind);
 
         if ($protection === Protection::Keyring) {
-            $this->state->requireVerifiedKeyring();
             $masterKey = $this->state->crypto->randomKey();
             try {
-                $config = $config->withProtection(Protection::Keyring, resolve(Keyring::class)->seal($masterKey), null, resolve(Keypairs::class)->generate($masterKey));
+                $config = $config->withProtection(Protection::Keyring, $this->state->sealToCheckedKeyring($masterKey), null, resolve(Keypairs::class)->generate($masterKey));
             } finally {
                 $this->state->crypto->wipe($masterKey);
             }
@@ -292,10 +290,16 @@ final readonly class ContainerMethods implements Handler
         [$newKey, $seal, $encryption] = match ($target) {
             Protection::None => [null, null, null],
             Protection::Keyring => (function (): array {
-                $this->state->requireVerifiedKeyring();
                 $key = $this->state->crypto->randomKey();
+                try {
+                    $seal = $this->state->sealToCheckedKeyring($key);
+                } catch (ServiceError $refused) {
+                    $this->state->crypto->wipe($key);
 
-                return [$key, resolve(Keyring::class)->seal($key), null];
+                    throw $refused;
+                }
+
+                return [$key, $seal, null];
             })(),
             Protection::Own => [$this->sealedKeyFrom($call, $config), null, $this->encryptionFrom($call)],
         };

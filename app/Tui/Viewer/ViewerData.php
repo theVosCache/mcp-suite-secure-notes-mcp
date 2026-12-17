@@ -35,7 +35,7 @@ final class ViewerData extends ScreenData
     /** @var array<string, mixed> project_info.get */
     public array $info = [];
 
-    /** @var list<array{id: string, client: string, summary: string}> project info changes AIs asked for (project_info.requests) */
+    /** @var list<array{id: string, client: string, summary: string, changes: list<array<string, mixed>>}> project info changes AIs asked for (project_info.requests) */
     public array $infoRequests = [];
 
     /** @var list<array{id: string, client: string, since: string, last_call: string}> the AI sessions that use this viewer's code (tui.ai.list) */

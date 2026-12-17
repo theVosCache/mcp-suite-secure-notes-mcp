@@ -348,23 +348,34 @@ it('cancels an armed drop when the code changed before the second press, and ask
         ->and(Render::text($viewer->build(), 140))->toContain('Press d again to drop codex');
 });
 
-it('shows an AI\'s project info request in the Project info tab and saves it on a', function (): void {
+it('shows an AI\'s project info request in full before it is saved on a', function (): void {
     $this->cli->call('container.create', ['name' => 'Gamma', 'kind' => 'project', 'protection' => 'keyring', 'template' => 'conneqt']);
     [$viewer, $data] = viewerOf($this, 'project', 'gamma');
     unlockScreen($viewer);
     $ai = $this->svc->client('mcp', 'claude-code');
     $ai->call('session.use', ['code' => $data->unlocker->code]);
     $field = collect($ai->call('project_info.get')['fields'])->firstWhere('type', 'text');
-    $preview = $ai->call('project_info.update', ['values' => [$field['key'] => 'Mattech']]);
-    $ai->call('project_info.update', ['values' => [$field['key'] => 'Mattech'], 'confirmation' => $preview['confirmation']]);
+    $long = 'Mattech Holding B.V., Keizersgracht 123, Amsterdam, the one with the very long registered name';
+    $preview = $ai->call('project_info.update', ['values' => [$field['key'] => $long]]);
+    $ai->call('project_info.update', ['values' => [$field['key'] => $long], 'confirmation' => $preview['confirmation']]);
     $viewer->tick();
 
     expect(Render::text($viewer->build(), 140))->toContain('Project info (1)')->toContain('An AI asks to change the project info');
     Keys::press($viewer, KeyCode::Tab, 4);
-    expect(Render::text($viewer->build(), 140))->toContain('claude-code (says so itself): Change')->toContain('Mattech');
+    expect(Render::text($viewer->build(), 140))->toContain('claude-code (says so itself): Change');
 
+    // The first a opens the whole change; nothing is saved yet.
+    Keys::type($viewer, 'a');
+    $full = Render::text($viewer->build(), 140, 40);
+    expect($full)->toContain('Would become:')->toContain($long)
+        ->and($data->infoRequests)->toHaveCount(1);
+
+    // Esc closes the view without locking; the second a in the view saves.
+    Keys::press($viewer, KeyCode::Esc);
+    expect($viewer->showsLockScreen())->toBeFalse();
+    Keys::type($viewer, 'a');
     Keys::type($viewer, 'a');
     $viewer->tick();
     expect($data->infoRequests)->toBe([])
-        ->and(collect($data->info['fields'])->firstWhere('key', $field['key'])['value'])->toBe('Mattech');
+        ->and(collect($data->info['fields'])->firstWhere('key', $field['key'])['value'])->toBe($long);
 });

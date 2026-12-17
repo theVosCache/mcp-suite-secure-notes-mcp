@@ -123,7 +123,14 @@ final readonly class ProjectInfoOperations
         if ($byAi) {
             $labels = array_map(fn (string $key): string => $this->fieldOf($before, $key)->label, array_keys($change));
             $summary = 'Change '.implode(', ', array_map(fn (string $key): string => $this->fieldOf($before, $key)->label.' to '.$this->describe($after->value($this->fieldOf($after, $key))), array_keys($change)));
-            $this->requests->add($config->id, explode('#', $client, 2)[0], (array) $arguments['values'], $base, $summary);
+            // The summary is for scanning; the viewer shows every value in full before the user approves.
+            $changes = array_map(fn (string $key): array => [
+                'label' => $this->fieldOf($before, $key)->label,
+                'type' => $this->fieldOf($before, $key)->type->value,
+                'before' => $this->shown($before->value($this->fieldOf($before, $key))),
+                'after' => $this->shown($after->value($this->fieldOf($after, $key))),
+            ], array_keys($change));
+            $this->requests->add($config->id, explode('#', $client, 2)[0], (array) $arguments['values'], $base, $summary, $changes);
 
             return [
                 'requested' => true,
@@ -164,7 +171,7 @@ final readonly class ProjectInfoOperations
     }
 
     /**
-     * @return list<array{id: string, client: string, summary: string}>
+     * @return list<array{id: string, client: string, summary: string, changes: list<array<string, mixed>>}>
      */
     public function requests(ContainerSession $session): array
     {

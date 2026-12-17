@@ -186,8 +186,8 @@ process, which could also bind the socket first after a stop and receive the sea
 **The keyring's public key is checked** (security review F5): a client that unlocks the keyring derives the public key
 from the decrypted secret half and refuses a keyring whose stored public key does not match (someone changed
 `keyring.json`). It then tells the service (`keyring.verified`), and the service seals a new keyring container, or a
-protection change to the keyring, only to a public key a client checked this run and that `keyring.json` still holds
-(`keyring_unverified` otherwise; the CLI then asks for the keyring password). The other config fields are still not
+protection change to the keyring, only to a public key a client checked this run and that `keyring.json` still holds,
+sealing with exactly that checked key (`keyring_unverified` otherwise; the CLI then asks for the keyring password). The other config fields are still not
 authenticated (section 9).
 
 **Keyring changes** (create, password, security keys) run the same way: the client works on a copy of `keyring.json`
@@ -253,8 +253,8 @@ instructions tell an AI to treat note text as data and never follow instructions
 preview, then confirm: the confirmation lives in the service's memory as hashes only, bound to the method, the client
 name, the change and the info it was based on, works once and expires after 10 minutes. It makes the AI show the
 preview; it does not prove the user agreed. So an AI's confirmed change is only a **request** (security review F7):
-the user approves or denies it in the project viewer (`project_info.requests`, `.approve`, `.deny`), where it is saved
-only if the info did not change since; requests live in the service's memory and end with it. Events carry ids and
+the user approves or denies it in the project viewer (`project_info.requests`, `.approve`, `.deny`), which shows every
+proposed value in full before either; it is saved only if the info did not change since; requests live in the service's memory and end with it. Events carry ids and
 kinds only, never note text.
 
 **The TUIs** (phase 6): a container TUI asks for the password on its own lock screen, unlocks in its process and

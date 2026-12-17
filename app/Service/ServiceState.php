@@ -15,6 +15,7 @@ use App\Containers\Keypairs;
 use App\Crypto\CryptoService;
 use App\Data\ContainerConfig;
 use App\Data\KeyringConfig;
+use App\Data\KeyringSeal;
 use App\Enums\ContainerKind;
 use App\Handover\RunKey;
 use App\Support\CallLog;
@@ -355,14 +356,29 @@ final class ServiceState
     }
 
     /**
-     * The keyring public key to seal a new master key to: only the one a client checked this run against the
-     * keyring's secret half (keyring.verified). A key changed in keyring.json since is refused.
+     * Seal a new master key to the keyring public key a client checked this run (keyring.verified), and to nothing
+     * else: refused when keyring.json no longer holds that key. The seal uses exactly the checked key and the keyring id
+     * read in the same snapshot.
      */
-    public function requireVerifiedKeyring(): void
+    public function sealToCheckedKeyring(string $masterKey): KeyringSeal
+    {
+        $current = KeyringMethods::current()['keyring'];
+        $keyring = is_array($current) ? KeyringConfig::fromArray($current) : null;
+        $public = $keyring?->keypair->publicKey();
+        throw_if(! $keyring instanceof KeyringConfig || $public === null || $this->verifiedKeyringKey === null || ! hash_equals($this->verifiedKeyringKey, $public), ServiceError::class, 'keyring_unverified', 'Unlock the keyring first (in the dashboard, a viewer, or when the command asks), so its public key is checked before a new key is sealed to it.');
+
+        return new KeyringSeal($keyring->id, base64_encode($this->crypto->seal($masterKey, $this->verifiedKeyringKey)));
+    }
+
+    /**
+     * Whether a client checked the keyring public key that keyring.json holds now.
+     */
+    public function keyringChecked(): bool
     {
         $current = KeyringMethods::current()['keyring'];
         $public = is_array($current) ? KeyringConfig::fromArray($current)->keypair->publicKey() : null;
-        throw_if($public === null || $this->verifiedKeyringKey === null || ! hash_equals($this->verifiedKeyringKey, $public), ServiceError::class, 'keyring_unverified', 'Unlock the keyring first (in the dashboard, a viewer, or when the command asks), so its public key is checked before a new key is sealed to it.');
+
+        return $public !== null && $this->verifiedKeyringKey !== null && hash_equals($this->verifiedKeyringKey, $public);
     }
 
     public function lockedError(ContainerConfig $config): ServiceError
