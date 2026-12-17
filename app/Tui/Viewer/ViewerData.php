@@ -161,9 +161,10 @@ final class ViewerData extends ScreenData
             if ($ours && $event['event'] === 'ai.unbound' && in_array($data['reason'] ?? '', ['closed', 'dropped'], true)) {
                 $this->message->set("{$data['client']} no longer uses this viewer's code.");
             }
-            if ($ours && $event['event'] === 'lock.changed' && ($data['locked'] ?? false) === true) {
-                // Locked elsewhere (the idle lock, securenotes lock): the code ended with it.
-                $this->unlocker->forgetCode();
+            if ($ours && $event['event'] === 'code.ended' && is_string($data['code_id'] ?? null)) {
+                // Ended elsewhere (the idle lock, securenotes lock, also without a password): it is gone until the
+                // viewer unlocks again or asks for a new one (c). An older code that ended changes nothing.
+                $this->unlocker->forgetCode($data['code_id']);
             }
             if ($event['event'] === 'code.limited') {
                 $line = 'Many wrong codes were tried: codes are refused for a minute. Make a new code if you think yours leaked.';

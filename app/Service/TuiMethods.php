@@ -80,7 +80,8 @@ final readonly class TuiMethods implements Handler
         $this->state->addHolder($config, $call->connection->id);
 
         return [
-            ...$this->codeFor($call, $config),
+            // Only the first open makes a code; a refresh never does: after a lock elsewhere the viewer asks (c).
+            ...($opened === null ? $this->codeFor($call, $config) : []),
             'run_key' => base64_encode($this->state->runKey()->publicKey()),
             'container' => $this->describe($config),
             'spaces' => array_map(fn (array $linked): array => [
@@ -183,7 +184,7 @@ final readonly class TuiMethods implements Handler
             throw ServiceError::refused('Unlock first: a locked viewer has no code.');
         }
 
-        return ['code' => $this->state->codes->issue($call->connection->id, ServiceState::keyOf($config->kind->value, $config->slug), $call->service)];
+        return $this->issued($call, $config);
     }
 
     /**
@@ -201,7 +202,7 @@ final readonly class TuiMethods implements Handler
      * The viewer's code, made now when its container is open and unlocked and it has none yet; answered only here,
      * to its own viewer.
      *
-     * @return array{code?: string}
+     * @return array{code?: string, code_id?: string}
      */
     private function codeFor(Call $call, ContainerConfig $config): array
     {
@@ -209,7 +210,17 @@ final readonly class TuiMethods implements Handler
             return [];
         }
 
-        return ['code' => $this->state->codes->issue($call->connection->id, ServiceState::keyOf($config->kind->value, $config->slug), $call->service)];
+        return $this->issued($call, $config);
+    }
+
+    /**
+     * @return array{code: string, code_id: string}
+     */
+    private function issued(Call $call, ContainerConfig $config): array
+    {
+        $code = $this->state->codes->issue($call->connection->id, ServiceState::keyOf($config->kind->value, $config->slug), $call->service);
+
+        return ['code' => $code, 'code_id' => (string) $this->state->codes->idOf($call->connection->id)];
     }
 
     private function opened(Call $call): ContainerConfig

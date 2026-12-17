@@ -26,6 +26,9 @@ final class OverviewTab implements Tab
     /** The key pressed once that waits for its second press to confirm (c or d). */
     private ?string $armed = null;
 
+    /** The AI session the first d named: the second d drops that one, wherever the list moved it. */
+    private ?string $armedSession = null;
+
     public function __construct(private readonly ViewerData $data) {}
 
     public function title(): string
@@ -105,15 +108,24 @@ final class OverviewTab implements Tab
             }
             $this->data->renewCode();
         }
-        if ($key === 'd' && $count > 0) {
-            $session = $this->data->sessions[$this->selected];
-            if ($armed !== 'd') {
-                $this->armed = 'd';
-                $this->data->message->set("Press d again to drop {$session['client']}: it no longer reaches this container.");
+        if ($key === 'd' && $armed === 'd') {
+            $named = $this->armedSession;
+            $this->armedSession = null;
+            $session = collect($this->data->sessions)->firstWhere('id', $named);
+            if ($session === null) {
+                $this->data->message->set('That AI session already left; nothing was dropped.');
 
                 return;
             }
-            $this->data->dropSession($session['id']);
+            $this->data->dropSession((string) $session['id']);
+
+            return;
+        }
+        if ($key === 'd' && $count > 0) {
+            $session = $this->data->sessions[$this->selected];
+            $this->armed = 'd';
+            $this->armedSession = (string) $session['id'];
+            $this->data->message->set("Press d again to drop {$session['client']}: it no longer reaches this container.");
         }
     }
 

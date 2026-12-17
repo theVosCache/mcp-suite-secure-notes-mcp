@@ -87,6 +87,14 @@ final class ViewerCodes
     }
 
     /**
+     * The id of a viewer's live code (never the code): events name it, so a viewer knows which code ended.
+     */
+    public function idOf(int $viewer): ?string
+    {
+        return $this->codes[$viewer]->id ?? null;
+    }
+
+    /**
      * End a viewer's code and every binding to it.
      */
     public function end(int $viewer, string $reason, Service $service): void
@@ -101,6 +109,8 @@ final class ViewerCodes
                 $this->unbind($connection, $reason, $service);
             }
         }
+        // The viewer is told apart from any key or session: a plain container has neither (never the code itself).
+        $service->emit('code.ended', [...$this->where($code->target), 'code_id' => $code->id, 'reason' => $reason]);
     }
 
     /**

@@ -273,3 +273,56 @@ it('forgets its code when the container is locked elsewhere', function (): void 
     expect($data->unlocker->code)->toBeNull()
         ->and(explode("\n", Render::text($viewer->build(), 120))[0])->not->toContain('AI ');
 });
+
+it('clears a plain viewer\'s code on securenotes lock, named or all, and makes no new one until c', function (bool $named): void {
+    $this->cli->call('container.create', ['name' => 'Open', 'kind' => 'project', 'protection' => 'none']);
+    [$viewer, $data] = viewerOf($this, 'project', 'open');
+    $old = $data->unlocker->code;
+    expect($old)->toBeString()
+        ->and(explode("\n", Render::text($viewer->build(), 120))[0])->toContain("AI {$old}");
+
+    $this->cli->call('lock', $named ? ['kind' => 'project', 'slug' => 'open'] : []);
+    $viewer->tick();
+    $data->reload();
+    $viewer->tick();
+
+    expect($data->unlocker->code)->toBeNull()
+        ->and(explode("\n", Render::text($viewer->build(), 120))[0])->not->toContain('AI ')
+        ->and(Render::text($viewer->build(), 120))->toContain('press c to make one');
+
+    Keys::type($viewer, 'c');
+    $viewer->tick();
+    expect($data->unlocker->code)->toBeString()->not->toBe($old);
+})->with(['named' => [true], 'all' => [false]]);
+
+it('keeps a new code when an older one\'s end arrives late', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    Keys::press($viewer, KeyCode::Esc);
+    // Unlock again before the viewer handled the event of the old code's end.
+    $data->unlocker->unlock(UnlockCredentials::typed('keyring password'));
+    $new = $data->unlocker->code;
+    $viewer->tick();
+
+    expect($data->unlocker->code)->toBe($new);
+});
+
+it('drops the session the first d named, also when the list moved before the second', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    $first = $this->svc->client('mcp', 'claude-code');
+    $second = $this->svc->client('mcp', 'codex');
+    $first->call('session.use', ['code' => $data->unlocker->code]);
+    $second->call('session.use', ['code' => $data->unlocker->code]);
+    $viewer->tick();
+
+    Keys::type($viewer, 'd');
+    // claude-code leaves between the presses: codex moves into the selected row.
+    $first->client->disconnect();
+    $viewer->tick();
+    Keys::type($viewer, 'd');
+    $viewer->tick();
+
+    expect(array_column($data->sessions, 'client'))->toBe(['codex'])
+        ->and(Render::text($viewer->build(), 140))->toContain('already left');
+});

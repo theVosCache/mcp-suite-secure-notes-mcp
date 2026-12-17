@@ -33,6 +33,9 @@ final class Unlocker
     /** The viewer's code while its container is open and unlocked (the viewer code rework); null while locked. */
     public ?string $code = null;
 
+    /** The id of that code, as the service's events name it. */
+    public ?string $codeId = null;
+
     public function __construct(private readonly Caller $service) {}
 
     /**
@@ -104,6 +107,7 @@ final class Unlocker
     public function lock(): array
     {
         $this->code = null;
+        $this->codeId = null;
 
         return array_values(array_map(strval(...), (array) $this->service->call('lock')['locked']));
     }
@@ -113,17 +117,23 @@ final class Unlocker
      */
     public function renewCode(): string
     {
-        $this->code = (string) $this->service->call('tui.code.renew')['code'];
+        $answer = $this->service->call('tui.code.renew');
+        $this->keepCode($answer);
 
-        return $this->code;
+        return (string) $this->code;
     }
 
     /**
-     * The container was locked elsewhere (the idle lock, `securenotes lock`): its code ended.
+     * A code ended elsewhere (the idle lock, `securenotes lock`): forget it, unless the one that ended is an older code
+     * than the one held now. Without an id: forget whatever is held (the connection was lost).
      */
-    public function forgetCode(): void
+    public function forgetCode(?string $id = null): void
     {
+        if ($id !== null && $id !== $this->codeId) {
+            return;
+        }
         $this->code = null;
+        $this->codeId = null;
     }
 
     /**
@@ -133,6 +143,7 @@ final class Unlocker
     {
         if (isset($answer['code']) && is_string($answer['code'])) {
             $this->code = $answer['code'];
+            $this->codeId = isset($answer['code_id']) && is_string($answer['code_id']) ? $answer['code_id'] : null;
         }
     }
 
