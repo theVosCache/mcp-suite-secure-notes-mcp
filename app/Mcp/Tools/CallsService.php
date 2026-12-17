@@ -58,15 +58,17 @@ trait CallsService
     private function noTarget(McpSession $session): string
     {
         try {
-            $names = array_map(
-                fn (array $container): string => "{$container['kind']} {$container['slug']}",
-                $session->call('container.list')['containers'],
-            );
+            $containers = $session->call('container.list')['containers'];
         } catch (RuntimeException) {
-            $names = [];
+            $containers = [];
         }
+        if ($containers === []) {
+            return 'No project or space is picked in this session, and there are none yet: the user makes them.';
+        }
+        $names = array_map(fn (array $container): string => "{$container['kind']} {$container['slug']}"
+            .(($container['viewer_unlocked'] ?? false) ? ' (its viewer is unlocked)' : '')
+            .(($container['token'] ?? false) ? ' (you hold an access token)' : ''), $containers);
 
-        return 'No project or space is picked in this session: call target_use first'
-            .($names === [] ? ' (there are none yet: the user makes them).' : ' with one of: '.implode(', ', $names).'. Ask the user which one when it is not clear.');
+        return 'No project or space is picked in this session: call target_use with the code the viewer shows at its top right (ask the user for it; never guess one), or by slug for a project you hold an access token for. Projects and spaces: '.implode(', ', $names).'.';
     }
 }

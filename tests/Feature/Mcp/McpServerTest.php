@@ -196,7 +196,7 @@ it('says the code ended after a restart also when a tool without a pick met the 
 
     Tool::cli($this->home, ['stop']);
     Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
-    $session->text('targets_list');
+    expect($session->text('securenotes_info'))->toContain('pick: none');
 
     $answer = $session->call('notes_index');
     expect($answer['isError'])->toBeTrue()
@@ -211,6 +211,66 @@ it('says the code ended after a restart also when a tool without a pick met the 
     $this->tui = openAcme($this->home);
     $session->text('target_use', ['code' => $this->tui->code]);
     expect($session->text('notes_index'))->toContain('"project"');
+});
+
+it('shows which viewers are unlocked and how to pick, and never puts the code in a tool result', function (): void {
+    $this->tui = openAcme($this->home);
+    $session = new McpSession($this->home);
+    $session->initialize();
+
+    $listed = json_decode($session->text('targets_list'), true);
+    $noPick = $session->call('notes_index')['content'][0]['text'];
+    $picked = $session->text('target_use', ['code' => $this->tui->code]);
+    $info = $session->text('securenotes_info');
+    $again = $session->text('targets_list');
+
+    expect(collect($listed['containers'])->firstWhere('slug', 'acme'))->toMatchArray(['viewer_unlocked' => true, 'token' => false])
+        ->and($listed['how_to_pick'])->toContain('code')->toContain('never guess')
+        ->and($noPick)->toContain('code the viewer shows')->toContain('project acme (its viewer is unlocked)')
+        ->and($info)->toContain("project acme, through its viewer's code");
+    foreach ([$picked, $info, $again, $noPick] as $text) {
+        expect($text)->not->toContain($this->tui->code)->not->toContain(str_replace('-', '', $this->tui->code));
+    }
+});
+
+it('says why the code ended, each reason in its own words, and lists the pick tools again', function (string $how, string $words): void {
+    $this->tui = openAcme($this->home);
+    $session = new McpSession($this->home);
+    $session->initialize();
+    $session->text('target_use', ['code' => $this->tui->code]);
+
+    if ($how === 'renew') {
+        $this->tui->renewCode();
+    } else {
+        // Only the viewer's own connection lists and drops its sessions.
+        $viewer = (fn () => $this->service)->call($this->tui);
+        $viewer->call('tui.ai.drop', ['id' => $viewer->call('tui.ai.list')['sessions'][0]['id']]);
+    }
+
+    $answer = $session->call('notes_index');
+    expect($answer['isError'])->toBeTrue()
+        ->and($answer['content'][0]['text'])->toContain($words)
+        ->and(mcpToolNames($session))->toBe(PICK_TOOLS);
+})->with([
+    'a new code' => ['renew', 'made a new code'],
+    'dropped' => ['drop', 'dropped this session'],
+]);
+
+it('binds two MCP processes on their own, as the gateway starts one per session', function (): void {
+    $this->tui = openAcme($this->home);
+    $this->space = new Unlocker(new ServiceCaller(Tool::client($this->home, 'viewer')));
+    $this->space->open('space', 'team');
+    $first = new McpSession($this->home);
+    $first->initialize('claude-code');
+    $second = new McpSession($this->home);
+    $second->initialize('codex');
+
+    $first->text('target_use', ['code' => $this->tui->code]);
+    $second->text('target_use', ['code' => $this->space->code]);
+    $this->tui->lock();
+
+    expect($first->call('notes_index')['content'][0]['text'])->toContain('locked')
+        ->and($second->text('notes_index'))->toContain('"space"');
 });
 
 it('installs its skill for Claude Code', function (): void {

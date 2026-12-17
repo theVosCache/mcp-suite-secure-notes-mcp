@@ -26,12 +26,18 @@ final class SecureNotesInfo extends Tool
 
     public function handle(Request $request, McpSession $session): Response
     {
-        $picked = $session->target === null ? 'none (call target_use)' : "{$session->target['kind']} {$session->target['slug']}";
         try {
             $status = $session->call('status');
         } catch (RuntimeException $exception) {
             return Response::error('The securenotes service could not be reached: '.$exception->getMessage().' Tell the user.');
         }
+        // Read after the status call: when that call met a restart, a pick by code is gone (the restart notice stays
+        // for the next notes call).
+        $picked = match (true) {
+            $session->target === null => 'none (call target_use)',
+            $session->target['via'] === 'token' => "{$session->target['kind']} {$session->target['slug']}, through your access token",
+            default => "{$session->target['kind']} {$session->target['slug']}, through its viewer's code (while that viewer stays unlocked)",
+        };
 
         return Response::text("securenotes {$status['version']} (service pid {$status['pid']}), data in {$status['home']}; this session's pick: {$picked}.");
     }
