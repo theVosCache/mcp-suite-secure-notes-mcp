@@ -196,7 +196,7 @@ it('says the code ended after a restart also when a tool without a pick met the 
 
     Tool::cli($this->home, ['stop']);
     Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
-    $session->text('targets_list');
+    expect($session->text('securenotes_info'))->toContain('pick: none');
 
     $answer = $session->call('notes_index');
     expect($answer['isError'])->toBeTrue()
