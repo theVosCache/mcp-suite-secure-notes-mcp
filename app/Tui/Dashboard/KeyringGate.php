@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Tui\Dashboard;
 
+use App\Client\KeyringCheck;
 use App\Containers\ContainerPaths;
 use App\Containers\Keypairs;
 use App\Crypto\CryptoService;
@@ -123,6 +124,7 @@ final class KeyringGate implements LockGate
         $keyring = new Keyring($store, resolve(UnlockService::class), resolve(Keypairs::class), resolve(CryptoService::class));
         try {
             $keyring->verify($typed === '' ? UnlockCredentials::hardware() : UnlockCredentials::typed($typed));
+            KeyringCheck::report($this->data->backend, $store->get());
             $this->locked = false;
             $this->reason = '';
         } catch (InvalidCredentials) {

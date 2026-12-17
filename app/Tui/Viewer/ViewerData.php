@@ -35,6 +35,9 @@ final class ViewerData extends ScreenData
     /** @var array<string, mixed> project_info.get */
     public array $info = [];
 
+    /** @var list<array{id: string, client: string, summary: string, changes: list<array<string, mixed>>}> project info changes AIs asked for (project_info.requests) */
+    public array $infoRequests = [];
+
     /** @var list<array{id: string, client: string, since: string, last_call: string}> the AI sessions that use this viewer's code (tui.ai.list) */
     public array $sessions = [];
 
@@ -155,6 +158,9 @@ final class ViewerData extends ScreenData
             }
             $data = (array) ($event['data'] ?? []);
             $ours = ($data['kind'] ?? null) === $this->kind && ($data['slug'] ?? null) === $this->slug;
+            if ($ours && $event['event'] === 'info.requested') {
+                $this->message->set('An AI asks to change the project info: see the Project info tab (a approves, r denies).');
+            }
             if ($ours && $event['event'] === 'ai.bound') {
                 $this->message->set("{$data['client']} uses this viewer's code now.");
             }
@@ -182,6 +188,7 @@ final class ViewerData extends ScreenData
             $this->index = [];
             $this->review = [];
             $this->info = [];
+            $this->infoRequests = [];
             $this->sessions = [];
 
             return;
@@ -191,6 +198,7 @@ final class ViewerData extends ScreenData
         if ($this->isProject()) {
             $this->review = $this->backend->call('review.list')['notes'];
             $this->info = $this->backend->call('project_info.get');
+            $this->infoRequests = $this->backend->call('project_info.requests')['requests'];
         }
     }
 }

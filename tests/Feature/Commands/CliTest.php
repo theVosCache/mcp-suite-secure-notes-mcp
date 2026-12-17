@@ -37,3 +37,18 @@ it('changes the keyring password', function (): void {
     expect(Tool::cli($this->home, ['keyring:password'], [], "wrong password\nnew password\nnew password\n")->getExitCode())->toBe(1)
         ->and(Tool::cli($this->home, ['keyring:password'], [], "keyring password\nnew password\nnew password\n")->getOutput())->toContain('is changed');
 });
+
+it('asks for the keyring password before it seals a new project to the keyring after a restart', function (): void {
+    Tool::cli($this->home, ['keyring:create'], [], "keyring password\nkeyring password\n");
+    Tool::cli($this->home, ['stop']);
+    Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
+
+    $wrong = Tool::cli($this->home, ['project:create', 'Acme'], [], "wrong password\n");
+    expect($wrong->getExitCode())->not->toBe(0)
+        ->and($wrong->getOutput().$wrong->getErrorOutput())->toContain('did not open the keyring');
+
+    $right = Tool::cli($this->home, ['project:create', 'Acme'], [], "keyring password\n");
+    expect($right->getExitCode())->toBe(0)
+        ->and($right->getOutput())->toContain('Made project acme')->not->toContain('keyring password')
+        ->and(Tool::cli($this->home, ['project:create', 'Beta'])->getOutput())->toContain('Made project beta');
+});

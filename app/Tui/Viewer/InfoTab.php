@@ -4,7 +4,13 @@ declare(strict_types=1);
 
 namespace App\Tui\Viewer;
 
+use PhpTui\Term\Event\CharKeyEvent;
+use PhpTui\Term\Event\CodedKeyEvent;
+use PhpTui\Term\KeyCode;
+use PhpTui\Tui\Text\Line;
+use PhpTui\Tui\Widget\Widget;
 use TheVosCache\McpSuite\Tui\Form;
+use TheVosCache\McpSuite\Tui\ScrollablePreview;
 
 /**
  * The project info: the fields of its template with their values. e changes a text (a line), a long text or a list
@@ -13,9 +19,22 @@ use TheVosCache\McpSuite\Tui\Form;
  */
 final class InfoTab extends ViewerListTab
 {
+    /** The AI request shown in full (its id): approving or denying happens only from this view. */
+    private ?string $viewing = null;
+
+    private readonly ScrollablePreview $preview;
+
+    public function __construct(ViewerData $viewer)
+    {
+        parent::__construct($viewer);
+        $this->preview = new ScrollablePreview;
+    }
+
     public function title(): string
     {
-        return 'Project info';
+        $waiting = count($this->viewer->infoRequests);
+
+        return 'Project info'.($waiting === 0 ? '' : " ({$waiting})");
     }
 
     protected function listTitle(): string
@@ -41,8 +60,13 @@ final class InfoTab extends ViewerListTab
     protected function detail(): string
     {
         $field = $this->field();
+        $requests = '';
+        if ($this->viewer->infoRequests !== []) {
+            $lines = array_map(fn (array $request): string => "  {$request['client']} (says so itself): {$request['summary']}", $this->viewer->infoRequests);
+            $requests = "AI requests (v reads the first in full, to approve or deny it):\n".implode("\n", $lines)."\n\n";
+        }
 
-        return match ($field['type'] ?? '') {
+        return $requests.match ($field['type'] ?? '') {
             'list' => implode("\n", array_map(fn (string $item): string => "- {$item}", (array) ($field['value'] ?? []))),
             'table' => $this->table((array) ($field['value'] ?? [])),
             default => (string) ($field['value'] ?? ''),
@@ -51,11 +75,20 @@ final class InfoTab extends ViewerListTab
 
     protected function keys(): string
     {
-        return '↑↓ choose · e change the field · Tab next tab · Esc lock';
+        return '↑↓ choose · e change the field'.($this->viewer->infoRequests === [] ? '' : ' · v (or a, r) read the AI request in full').' · Tab next tab · Esc lock';
     }
 
     protected function key(string $char): void
     {
+        $request = $this->viewer->infoRequests[0] ?? null;
+        if ($request !== null && in_array($char, ['a', 'r', 'v'], true)) {
+            // Every proposed value is shown in full first; a or r there decides.
+            $this->viewing = $request['id'];
+            $this->preview->top();
+            $this->viewer->message->set('The whole change the AI asks for: a approves, r denies, Esc closes.');
+
+            return;
+        }
         $field = $this->field();
         if ($char !== 'e' || $field === []) {
             return;
@@ -87,6 +120,163 @@ final class InfoTab extends ViewerListTab
         }
 
         return $this->change('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']], "Saved {$field['label']}.");
+    }
+
+    public function handle(object $event): void
+    {
+        $request = $this->viewed();
+        if ($request === null) {
+            $this->viewing = null;
+            parent::handle($event);
+
+            return;
+        }
+        $this->activity();
+        if ($event instanceof CharKeyEvent && strtolower($event->char) === 'a') {
+            $this->viewing = null;
+            $this->viewer->act('project_info.approve', ['id' => $request['id']], "Saved: {$request['summary']}.");
+        } elseif ($event instanceof CharKeyEvent && strtolower($event->char) === 'r') {
+            $this->viewing = null;
+            $this->viewer->act('project_info.deny', ['id' => $request['id']], "Denied: {$request['summary']}.");
+        } elseif ($event instanceof CodedKeyEvent) {
+            match ($event->code) {
+                KeyCode::Esc => $this->viewing = null,
+                KeyCode::Up => $this->preview->scroll(-1),
+                KeyCode::Down => $this->preview->scroll(1),
+                KeyCode::PageUp => $this->preview->page(-1),
+                KeyCode::PageDown => $this->preview->page(1),
+                default => null,
+            };
+        } else {
+            $this->preview->wheel($event);
+        }
+    }
+
+    public function build(): Widget
+    {
+        $request = $this->viewed();
+        if ($request === null) {
+            return parent::build();
+        }
+        $text = $this->requestText($request);
+
+        return $this->preview->widget(
+            fn (int $total, int $height, int $scroll): string => "{$request['client']} (says so itself) asks"
+                .($total > $height ? ' · '.min($total, $scroll + $height)."/{$total}" : ''),
+            $request['id'],
+            md5($text),
+            fn (int $width): array => array_map(Line::fromString(...), $this->wrap($text, max(10, $width))),
+        );
+    }
+
+    public function isEditing(): bool
+    {
+        return $this->viewed() !== null || parent::isEditing();
+    }
+
+    public function hint(): string
+    {
+        return $this->viewed() !== null ? 'a approve · r deny · ↑↓ PgUp PgDn scroll · Esc close' : parent::hint();
+    }
+
+    /**
+     * @return array{id: string, client: string, summary: string, changes: list<array<string, mixed>>}|null
+     */
+    private function viewed(): ?array
+    {
+        if ($this->viewing === null) {
+            return null;
+        }
+        foreach ($this->viewer->infoRequests as $request) {
+            if ($request['id'] === $this->viewing) {
+                return $request;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Every changed field with its value before and after, in full.
+     *
+     * @param  array{id: string, client: string, summary: string, changes: list<array<string, mixed>>}  $request
+     */
+    private function requestText(array $request): string
+    {
+        $parts = [];
+        foreach ($request['changes'] as $change) {
+            $type = (string) ($change['type'] ?? 'text');
+            $parts[] = (string) $change['label']."\n\nNow:\n".$this->valueText($type, $change['before'] ?? '')."\n\nWould become:\n".$this->valueText($type, $change['after'] ?? '');
+        }
+
+        return implode("\n\n────────\n\n", $parts);
+    }
+
+    private function valueText(string $type, mixed $value): string
+    {
+        $text = match (true) {
+            $type === 'table' && is_array($value) => $this->table($value),
+            is_array($value) => implode("\n", array_map(fn (mixed $item): string => '- '.(is_string($item) ? $item : (string) json_encode($item)), $value)),
+            default => (string) $value,
+        };
+
+        return $text === '' ? '(empty)' : $text;
+    }
+
+    /**
+     * Wraps text to the pane by display width, on grapheme boundaries (never inside a character, also in a long word
+     * or text without spaces), so the text the user approves is shown as it is.
+     *
+     * @return list<string>
+     */
+    private function wrap(string $text, int $width): array
+    {
+        $lines = [];
+        foreach (explode("\n", $text) as $line) {
+            array_push($lines, ...$this->wrapLine($line, $width));
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function wrapLine(string $line, int $width): array
+    {
+        if ($line === '') {
+            return [''];
+        }
+        $lines = [];
+        $current = '';
+        foreach (preg_split('/(\s+)/u', $line, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+            if (mb_strwidth($current.$word) <= $width) {
+                $current .= $word;
+
+                continue;
+            }
+            if (trim($current) !== '') {
+                $lines[] = rtrim($current);
+            }
+            $current = '';
+            if (trim($word) === '') {
+                continue;
+            }
+            // A word wider than the pane is cut between graphemes.
+            preg_match_all('/\X/u', $word, $graphemes);
+            foreach ($graphemes[0] as $grapheme) {
+                if ($current !== '' && mb_strwidth($current.$grapheme) > $width) {
+                    $lines[] = $current;
+                    $current = '';
+                }
+                $current .= $grapheme;
+            }
+        }
+        if ($current !== '' || $lines === []) {
+            $lines[] = rtrim($current);
+        }
+
+        return $lines;
     }
 
     /**

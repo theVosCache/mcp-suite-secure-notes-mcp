@@ -200,7 +200,11 @@ final class Unlocker
                 throw_unless(is_array($current['keyring']), RuntimeException::class, 'There is no keyring yet.');
                 $store = KeyringStore::inMemory(resolve(ContainerPaths::class), KeyringConfig::fromArray($current['keyring']));
 
-                return (new Keyring($store, resolve(UnlockService::class), resolve(Keypairs::class), resolve(CryptoService::class)))->unlock($credentials);
+                $unlocked = (new Keyring($store, resolve(UnlockService::class), resolve(Keypairs::class), resolve(CryptoService::class)))->unlock($credentials);
+                // The public key was checked against the secret in unlock(): the service may seal new keys to it.
+                KeyringCheck::report($this->service, $store->get());
+
+                return $unlocked;
             }
         }
 

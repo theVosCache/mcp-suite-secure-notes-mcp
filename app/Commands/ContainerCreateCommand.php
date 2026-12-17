@@ -4,7 +4,19 @@ declare(strict_types=1);
 
 namespace App\Commands;
 
+use App\Client\KeyringCheck;
 use App\Client\OwnRecords;
+use App\Containers\ContainerPaths;
+use App\Containers\Keypairs;
+use App\Crypto\CryptoService;
+use App\Data\KeyringConfig;
+use App\Exceptions\HardwareKeyUnavailable;
+use App\Exceptions\InvalidCredentials;
+use App\Exceptions\KeyringUnavailable;
+use App\Keyring\Keyring;
+use App\Keyring\KeyringStore;
+use App\Unlock\UnlockCredentials;
+use App\Unlock\UnlockService;
 use InvalidArgumentException;
 
 /**
@@ -52,6 +64,9 @@ abstract class ContainerCreateCommand extends ToolCommand
             $recovery = $records['recovery_key'];
         }
 
+        if ($protection === 'keyring' && ! $this->keyringChecked()) {
+            return self::FAILURE;
+        }
         $result = $this->callService('container.create', $params);
         if ($result === null) {
             return self::FAILURE;
@@ -69,5 +84,44 @@ abstract class ContainerCreateCommand extends ToolCommand
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The service seals a new keyring container only to a keyring public key checked this run. When none is, the
+     * keyring is unlocked here (the password stays in this process) and the check is reported.
+     */
+    private function keyringChecked(): bool
+    {
+        $service = $this->caller();
+        $current = $service->call('keyring.get');
+        if (! is_array($current['keyring'])) {
+            $this->sayError('There is no keyring yet. Create one with `securenotes keyring:create`.');
+
+            return false;
+        }
+        $config = KeyringConfig::fromArray($current['keyring']);
+        if (($service->call('status')['keyring']['checked'] ?? false) === true) {
+            return true;
+        }
+        $typed = (string) $this->secret('Keyring password or recovery key (to check the keyring before a new key is sealed to it; empty for a security key)');
+        $store = KeyringStore::inMemory(resolve(ContainerPaths::class), $config);
+        try {
+            (new Keyring($store, resolve(UnlockService::class), resolve(Keypairs::class), resolve(CryptoService::class)))
+                ->verify($typed === '' ? UnlockCredentials::hardware() : UnlockCredentials::typed($typed));
+        } catch (InvalidCredentials) {
+            $this->sayError('That did not open the keyring.');
+
+            return false;
+        } catch (KeyringUnavailable|HardwareKeyUnavailable $problem) {
+            $this->sayError($problem->getMessage());
+
+            return false;
+        } finally {
+            if ($typed !== '') {
+                sodium_memzero($typed);
+            }
+        }
+
+        return KeyringCheck::report($service, $config);
     }
 }

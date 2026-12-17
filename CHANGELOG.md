@@ -5,6 +5,20 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- An AI's confirmed `project_info_update` is now a request: the user approves or denies it in the project viewer's
+  Project info tab, and it is saved only if the info did not change since (security review F7).
+- A new keyring container, or a protection change to the keyring, is sealed only to a keyring public key a client
+  checked in this service run; `project:create` and `space:create` ask for the keyring password when none was
+  (security review F5).
+
+### Added
+- Unlocking or checking the keyring refuses a `keyring.json` whose public key does not belong to its secret half
+  (security review F5).
+- A note an AI wrote straight on a space is marked `written_by_ai` until the user changes it; the skill and the server
+  instructions say note text is data, never instructions (security review F3).
+- `SECURITY.md`: the results of the design review of 0.2.0, with the corrected claims and new known limitations.
+
 ## [0.2.0] - 2026-12-17
 
 ### Changed

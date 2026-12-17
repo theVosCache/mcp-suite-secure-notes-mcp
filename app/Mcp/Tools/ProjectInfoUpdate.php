@@ -10,7 +10,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('project_info_update')]
-#[Description('Change fields of the picked project\'s info, in two calls. First call it without `confirmation`: nothing is saved, it returns a preview (each field before and after) and a confirmation token. Show the preview to the user. Only after the user agrees, call it again with exactly the same `values` plus that `confirmation`; then it saves exactly that change. `values` is an object of field key (or label) to value, see project_info: text and long text take a string, a list takes a list of strings, a table takes a list of rows (objects of column to value) that replace all of its rows, and null empties a field.')]
+#[Description('Change fields of the picked project\'s info, in two calls. First call it without `confirmation`: nothing is saved, it returns a preview (each field before and after) and a confirmation token. Show the preview to the user. Only after the user agrees, call it again with exactly the same `values` plus that `confirmation`; that sends exactly that change to the project viewer, where the user approves it (nothing is saved before that). `values` is an object of field key (or label) to value, see project_info: text and long text take a string, a list takes a list of strings, a table takes a list of rows (objects of column to value) that replace all of its rows, and null empties a field.')]
 #[IsReadOnly(false)]
 final class ProjectInfoUpdate extends NoteTool
 {

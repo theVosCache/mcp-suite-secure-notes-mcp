@@ -54,11 +54,14 @@ final readonly class NotesMethods implements Handler
         'project_info.update' => 'project_info_update',
     ];
 
+    /** The user's side of an AI's project info change (security review F7): only a viewer, the CLI or the dashboard. */
+    public const array INFO_REQUESTS = ['project_info.requests', 'project_info.approve', 'project_info.deny'];
+
     public function __construct(private ServiceState $state) {}
 
     public function methods(): array
     {
-        return ['session.use', ...array_keys(self::NOTES), ...array_keys(self::PROJECT_INFO), 'review.list', 'review.approve', 'review.revert'];
+        return ['session.use', ...array_keys(self::NOTES), ...array_keys(self::PROJECT_INFO), ...self::INFO_REQUESTS, 'review.list', 'review.approve', 'review.revert'];
     }
 
     public function handle(Call $call): array
@@ -67,6 +70,7 @@ final readonly class NotesMethods implements Handler
             $call->method === 'session.use' => $this->use($call),
             isset(self::NOTES[$call->method]) => $this->notes($call, self::NOTES[$call->method]),
             isset(self::PROJECT_INFO[$call->method]) => $this->projectInfo($call, self::PROJECT_INFO[$call->method]),
+            in_array($call->method, self::INFO_REQUESTS, true) => $this->infoRequests($call),
             $call->method === 'review.list' => $this->review($call, fn (ContainerSession $session, array $spaces): array => $this->unreviewed($session, $spaces)),
             $call->method === 'review.approve' => $this->review($call, fn (ContainerSession $session, array $spaces): array => $this->decide($call, $session, $spaces, true)),
             $call->method === 'review.revert' => $this->review($call, fn (ContainerSession $session, array $spaces): array => $this->decide($call, $session, $spaces, false)),
@@ -171,8 +175,39 @@ final readonly class NotesMethods implements Handler
         return $this->state->whenUnlocked($call, $base, function (ContainerSession $session) use ($call, $operation, $base): array {
             // A confirmation is bound to this connection (not only the name it reported) and, in the operation, to the project.
             $client = $call->connection->name.'#'.$call->connection->id;
-            $result = $this->translate(fn (): array => resolve(ProjectInfoOperations::class)->call($operation, $call->params, $session, $client));
+            $result = $this->translate(fn (): array => resolve(ProjectInfoOperations::class)->call($operation, $call->params, $session, $client, $call->connection->kind === 'mcp'));
             if (($result['applied'] ?? false) === true) {
+                $call->service->emit('notes.changed', ['kind' => $base->kind->value, 'slug' => $base->slug, 'what' => 'project_info']);
+            }
+            if (($result['requested'] ?? false) === true) {
+                $call->service->emit('info.requested', ['kind' => $base->kind->value, 'slug' => $base->slug]);
+            }
+
+            return $result;
+        });
+    }
+
+    /**
+     * The user lists, approves or denies the project info changes AIs asked for.
+     *
+     * @return array<string, mixed>
+     */
+    private function infoRequests(Call $call): array
+    {
+        $base = $this->baseOf($call);
+        if ($base->isSpace()) {
+            throw ServiceError::invalid("{$call->method} works on a project, not a space.");
+        }
+
+        return $this->state->whenUnlocked($call, $base, function (ContainerSession $session) use ($call, $base): array {
+            $operations = resolve(ProjectInfoOperations::class);
+            $result = $this->translate(fn (): array => match ($call->method) {
+                'project_info.requests' => ['requests' => $operations->requests($session)],
+                'project_info.approve' => $operations->approve($session, $call->string('id')),
+                default => ['denied' => $operations->deny($session, $call->string('id'))],
+            });
+            if ($call->method !== 'project_info.requests') {
+                $call->service->emit('info.requested', ['kind' => $base->kind->value, 'slug' => $base->slug]);
                 $call->service->emit('notes.changed', ['kind' => $base->kind->value, 'slug' => $base->slug, 'what' => 'project_info']);
             }
 

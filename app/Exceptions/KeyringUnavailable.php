@@ -26,6 +26,11 @@ class KeyringUnavailable extends RuntimeException
         return new self('keyring.json cannot be read. Restore it from a backup.');
     }
 
+    public static function tampered(): self
+    {
+        return new self('The public key in keyring.json does not belong to the keyring: someone may have changed the file. Nothing was unlocked; restore keyring.json from a backup.');
+    }
+
     public static function otherKeyring(string $name): self
     {
         return new self("'{$name}' is sealed to another keyring than the one in this securenotes home.");

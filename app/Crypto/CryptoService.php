@@ -167,6 +167,14 @@ final class CryptoService
         return ['public' => sodium_crypto_box_publickey($keypair), 'secret' => sodium_crypto_box_secretkey($keypair)];
     }
 
+    /**
+     * The public half that belongs to a secret half: a stored public key is checked against it.
+     */
+    public function publicKeyFromSecret(string $secretKey): string
+    {
+        return sodium_crypto_box_publickey_from_secretkey($secretKey);
+    }
+
     public function seal(string $message, string $publicKey): string
     {
         return sodium_crypto_box_seal($message, $publicKey);

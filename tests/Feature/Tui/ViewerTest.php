@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Client\KeyringEditor;
 use App\Client\OwnRecords;
+use App\Tui\Viewer\InfoTab;
 use App\Tui\Viewer\ViewerData;
 use App\Tui\Viewer\ViewerScreen;
 use App\Unlock\UnlockCredentials;
@@ -346,4 +347,54 @@ it('cancels an armed drop when the code changed before the second press, and ask
 
     expect(array_column($data->sessions, 'client'))->toBe(['codex'])
         ->and(Render::text($viewer->build(), 140))->toContain('Press d again to drop codex');
+});
+
+it('shows an AI\'s project info request in full before it is saved on a', function (): void {
+    $this->cli->call('container.create', ['name' => 'Gamma', 'kind' => 'project', 'protection' => 'keyring', 'template' => 'conneqt']);
+    [$viewer, $data] = viewerOf($this, 'project', 'gamma');
+    unlockScreen($viewer);
+    $ai = $this->svc->client('mcp', 'claude-code');
+    $ai->call('session.use', ['code' => $data->unlocker->code]);
+    $field = collect($ai->call('project_info.get')['fields'])->firstWhere('type', 'text');
+    $long = 'Mattech Holding B.V., Keizersgracht 123, Amsterdam, the one with the very long registered name';
+    $preview = $ai->call('project_info.update', ['values' => [$field['key'] => $long]]);
+    $ai->call('project_info.update', ['values' => [$field['key'] => $long], 'confirmation' => $preview['confirmation']]);
+    $viewer->tick();
+
+    expect(Render::text($viewer->build(), 140))->toContain('Project info (1)')->toContain('An AI asks to change the project info');
+    Keys::press($viewer, KeyCode::Tab, 4);
+    expect(Render::text($viewer->build(), 140))->toContain('claude-code (says so itself): Change');
+
+    // The first a opens the whole change; nothing is saved yet.
+    Keys::type($viewer, 'a');
+    $full = Render::text($viewer->build(), 140, 40);
+    expect($full)->toContain('Would become:')->toContain($long)
+        ->and($data->infoRequests)->toHaveCount(1);
+
+    // Esc closes the view without locking; the second a in the view saves.
+    Keys::press($viewer, KeyCode::Esc);
+    expect($viewer->showsLockScreen())->toBeFalse();
+    Keys::type($viewer, 'a');
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+    expect($data->infoRequests)->toBe([])
+        ->and(collect($data->info['fields'])->firstWhere('key', $field['key'])['value'])->toBe($long);
+});
+
+it('wraps a request\'s text on characters, never inside one, also without spaces', function (): void {
+    [, $data] = viewerOf($this, 'project', 'acme');
+    $tab = new InfoTab($data);
+    $wrap = fn (string $text, int $width): array => (fn (): array => $this->wrap($text, $width))->call($tab);
+    $cjk = str_repeat('東京都港区六本木一丁目', 6);
+    $mixed = 'Café déjà vu: '.str_repeat('naïve—', 12).' 👩‍💻 done';
+
+    foreach ([$cjk => 17, $mixed => 13] as $text => $width) {
+        $lines = $wrap($text, $width);
+        foreach ($lines as $line) {
+            expect(mb_check_encoding($line, 'UTF-8'))->toBeTrue()
+                ->and(mb_strwidth($line))->toBeLessThanOrEqual($width);
+        }
+        expect(str_replace(' ', '', implode('', $lines)))->toBe(str_replace(' ', '', $text));
+    }
+    expect(count($wrap($cjk, 17)))->toBeGreaterThan(1);
 });

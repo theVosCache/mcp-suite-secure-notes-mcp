@@ -52,7 +52,7 @@ it('starts locked: every encrypted container is locked and the status says so', 
     $status = $this->cli->call('status');
 
     expect(lockedOf($this->svc, 'acme'))->toBeTrue()
-        ->and($status['keyring'])->toBe(['policy' => 'password'])
+        ->and($status['keyring'])->toBe(['policy' => 'password', 'checked' => true])
         ->and($status['containers'][0])->toMatchArray(['slug' => 'acme', 'protection' => 'keyring', 'locked' => true]);
 });
 

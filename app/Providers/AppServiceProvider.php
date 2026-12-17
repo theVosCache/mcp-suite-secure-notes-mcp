@@ -7,6 +7,7 @@ namespace App\Providers;
 use App\Crypto\CryptoService;
 use App\Mcp\McpSession;
 use App\Notes\ChangeConfirmations;
+use App\Projects\InfoRequests;
 use App\SecureNotes;
 use App\Service\SecureNotesService;
 use App\Service\ServiceState;
@@ -52,6 +53,8 @@ final class AppServiceProvider extends ServiceProvider
         $this->app->singleton(McpSession::class);
         // Preview tokens of project_info.update: in the service's memory only, hashes only.
         $this->app->singleton(ChangeConfirmations::class);
+        // Project info changes an AI asked for, until the user approves them in the viewer: in memory only.
+        $this->app->singleton(InfoRequests::class);
         $this->app->singleton(ServiceDefinition::class, fn (): SecureNotesService => new SecureNotesService(
             $this->app->make(ServiceState::class),
             (string) config('app.version'),
