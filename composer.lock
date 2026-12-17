@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "72b731bf76f87765ea386e99d86359d3",
+    "content-hash": "e889f4f17dd63b168026f31e4736f0ea",
     "packages": [
         {
             "name": "brick/math",
@@ -8027,16 +8027,16 @@
         },
         {
             "name": "thevoscache/mcp-suite-tui",
-            "version": "0.2.0",
+            "version": "0.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/theVosCache/mcp-suite-package-tui.git",
-                "reference": "826e559a606aa3b1f93c6a42a9a90c603d3c438c"
+                "reference": "f6e48cd2db9f8ad9caa8f26d20b60d76bcbb6c82"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-tui/zipball/826e559a606aa3b1f93c6a42a9a90c603d3c438c",
-                "reference": "826e559a606aa3b1f93c6a42a9a90c603d3c438c",
+                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-tui/zipball/f6e48cd2db9f8ad9caa8f26d20b60d76bcbb6c82",
+                "reference": "f6e48cd2db9f8ad9caa8f26d20b60d76bcbb6c82",
                 "shasum": ""
             },
             "require": {
@@ -8064,10 +8064,10 @@
             ],
             "description": "The common parts for building a terminal screen of an mcp-suite tool on php-tui: the terminal loop, tabs, forms, text input, a scrollable preview, markdown and the theme.",
             "support": {
-                "source": "https://github.com/theVosCache/mcp-suite-package-tui/tree/0.2.0",
+                "source": "https://github.com/theVosCache/mcp-suite-package-tui/tree/0.3.0",
                 "issues": "https://github.com/theVosCache/mcp-suite-package-tui/issues"
             },
-            "time": "2026-12-16T05:59:03+00:00"
+            "time": "2026-12-17T18:53:09+00:00"
         },
         {
             "name": "vlucas/phpdotenv",

@@ -20,7 +20,7 @@
         "laravel/mcp": "^1.4",
         "thevoscache/mcp-suite-common": "^0.2",
         "thevoscache/mcp-suite-service": "^0.1.2",
-        "thevoscache/mcp-suite-tui": "^0.2"
+        "thevoscache/mcp-suite-tui": "^0.3"
     },
     "require-dev": {
         "laravel/pint": "^1.30.4",

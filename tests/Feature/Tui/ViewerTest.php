@@ -197,3 +197,79 @@ it('lets Esc release the encrypted spaces a plain project holds, and keeps the p
     expect(containerLocked($this, 'team'))->toBeTrue()
         ->and($viewer->showsLockScreen())->toBeFalse();
 });
+
+it('shows the code and the AI sessions at the top right while unlocked, and nothing while locked', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    $firstLine = fn (): string => explode("\n", Render::text($viewer->build(), 120))[0];
+    expect($firstLine())->not->toContain('AI ');
+
+    unlockScreen($viewer);
+    $code = $data->unlocker->code;
+    expect($firstLine())->toContain("AI {$code} · 0");
+
+    $ai = $this->svc->client('mcp', 'claude-code');
+    $ai->call('session.use', ['code' => $code]);
+    $viewer->tick();
+    expect($firstLine())->toContain("AI {$code} · 1")
+        ->and(Render::text($viewer->build(), 120))->toContain('claude-code (says so itself)')->toContain('claude-code uses this viewer\'s code now');
+
+    Keys::press($viewer, KeyCode::Esc);
+    expect($firstLine())->not->toContain('AI ')
+        ->and(Render::text($viewer->build(), 120))->not->toContain($code);
+
+    unlockScreen($viewer);
+    expect($data->unlocker->code)->not->toBe($code)
+        ->and($firstLine())->toContain("AI {$data->unlocker->code} · 0");
+});
+
+it('hides the code with h and never draws it while hidden', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    $code = $data->unlocker->code;
+
+    Keys::type($viewer, 'h');
+    expect(Render::text($viewer->build(), 120))->toContain('AI ••• · 0')->not->toContain($code);
+
+    Keys::type($viewer, 'h');
+    expect(Render::text($viewer->build(), 120))->toContain("AI {$code}");
+});
+
+it('drops an AI session with d twice and makes a new code with c, asking again when sessions would lose access', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    $old = $data->unlocker->code;
+    $first = $this->svc->client('mcp', 'claude-code');
+    $second = $this->svc->client('mcp', 'codex');
+    $first->call('session.use', ['code' => $old]);
+    $second->call('session.use', ['code' => $old]);
+    $viewer->tick();
+
+    Keys::type($viewer, 'd');
+    expect($data->sessions)->toHaveCount(2)
+        ->and(Render::text($viewer->build(), 140))->toContain('Press d again to drop claude-code');
+    Keys::type($viewer, 'd');
+    $viewer->tick();
+    expect(array_column($data->sessions, 'client'))->toBe(['codex'])
+        ->and($first->client->error('notes.index')['reason'])->toBe('dropped');
+
+    Keys::type($viewer, 'c');
+    expect($data->unlocker->code)->toBe($old);
+    Keys::type($viewer, 'c');
+    $viewer->tick();
+    expect($data->unlocker->code)->not->toBe($old)
+        ->and($data->sessions)->toBe([])
+        ->and($second->client->error('notes.index')['reason'])->toBe('renewed')
+        ->and(Render::text($viewer->build(), 140))->toContain("AI {$data->unlocker->code} · 0");
+});
+
+it('forgets its code when the container is locked elsewhere', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    expect($data->unlocker->code)->toBeString();
+
+    $this->cli->call('lock', ['kind' => 'project', 'slug' => 'acme']);
+    $viewer->tick();
+
+    expect($data->unlocker->code)->toBeNull()
+        ->and(explode("\n", Render::text($viewer->build(), 120))[0])->not->toContain('AI ');
+});
