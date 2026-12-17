@@ -81,13 +81,14 @@ it('refuses a notes tool before a pick, with what to pick from', function (): vo
 });
 
 it('lists the notes tools after target_use, and tells the client', function (): void {
+    $this->tui = openAcme($this->home);
     $session = new McpSession($this->home);
     $session->initialize();
 
-    $picked = $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $picked = $session->text('target_use', ['code' => $this->tui->code]);
     $notified = $session->notifications !== [] ? $session->notifications : [$session->receive(2.0)];
 
-    expect($picked)->toContain('Picked project acme')->toContain('locked')->toContain('team (write)')
+    expect($picked)->toContain('Picked project acme')->toContain('viewer\'s code')->toContain('team (write)')->not->toContain($this->tui->code)
         ->and(array_column($notified, 'method'))->toContain('notifications/tools/list_changed')
         ->and(mcpToolNames($session))->toBe(sortedTools([...NOTE_TOOLS, ...PICK_TOOLS]))
         ->and($session->request('tools/list')['result'])->not->toHaveKey('nextCursor');
@@ -97,7 +98,7 @@ it('reads and writes notes through the service once the user unlocked the projec
     $this->tui = openAcme($this->home); // kept: a TUI that goes away locks its project
     $session = new McpSession($this->home);
     $session->initialize('claude-code');
-    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $session->text('target_use', ['code' => $this->tui->code]);
 
     $created = json_decode($session->text('notes_create', ['title' => 'Deploy', 'summary' => 'How acme deploys.', 'body' => 'Run the pipeline.']), true);
     $inSpace = json_decode($session->text('notes_create', ['space' => 'team', 'title' => 'Standards', 'summary' => 'Team standards.', 'body' => 'Use Pint.']), true);
@@ -109,34 +110,30 @@ it('reads and writes notes through the service once the user unlocked the projec
         ->and(collect($index['spaces'])->firstWhere('slug', 'team')['notes'][0]['path'])->toBe('Standards');
 });
 
-it('says a locked project is locked, and asks to open it in its TUI', function (): void {
+it('asks for the viewer\'s code when a project is picked by slug without a token', function (): void {
     $session = new McpSession($this->home);
     $session->initialize();
-    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
 
-    $answer = $session->call('notes_index');
+    $answer = $session->call('target_use', ['kind' => 'project', 'slug' => 'acme']);
 
     expect($answer['isError'])->toBeTrue()
-        ->and($answer['content'][0]['text'])->toContain('locked')->toContain('securenotes project acme');
+        ->and($answer['content'][0]['text'])->toContain('code its viewer shows');
 });
 
-it('waits for the unlock when the project\'s TUI is open, and then answers', function (): void {
-    $tui = new Unlocker(new ServiceCaller(Tool::client($this->home, 'viewer')));
-    $tui->open('project', 'acme');
+it('says the code ended when the viewer locks, and works again with the new code', function (): void {
+    $tui = openAcme($this->home);
     $session = new McpSession($this->home);
     $session->initialize();
-    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $session->text('target_use', ['code' => $tui->code]);
 
-    $session->send(['jsonrpc' => '2.0', 'id' => 99, 'method' => 'tools/call', 'params' => ['name' => 'notes_index', 'arguments' => (object) []]]);
-    usleep(500_000);
+    $tui->lock();
+    $answer = $session->call('notes_index');
+    expect($answer['isError'])->toBeTrue()
+        ->and($answer['content'][0]['text'])->toContain('locked')->toContain('new code');
+
     $tui->unlock(UnlockCredentials::typed('keyring password'));
-    do {
-        $answer = $session->receive(10.0);
-    } while ($answer !== null && ($answer['id'] ?? null) !== 99);
-
-    expect($answer['id'])->toBe(99)
-        ->and($answer['result']['isError'] ?? false)->toBeFalse()
-        ->and($answer['result']['content'][0]['text'])->toContain('"project"');
+    $session->text('target_use', ['code' => $tui->code]);
+    expect($session->text('notes_index'))->toContain('"project"');
 });
 
 it('refuses a write through the project into a read-only space', function (): void {
@@ -144,7 +141,7 @@ it('refuses a write through the project into a read-only space', function (): vo
     $this->tui = openAcme($this->home); // kept: a TUI that goes away locks its project
     $session = new McpSession($this->home);
     $session->initialize();
-    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $session->text('target_use', ['code' => $this->tui->code]);
 
     $answer = $session->call('notes_create', ['space' => 'team', 'title' => 'X', 'summary' => 'x', 'body' => 'y']);
 
@@ -155,7 +152,7 @@ it('writes nothing but the protocol to stdout and logs AI calls without argument
     $this->tui = openAcme($this->home); // kept: a TUI that goes away locks its project
     $session = new McpSession($this->home);
     $session->initialize('claude-code');
-    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $session->text('target_use', ['code' => $this->tui->code]);
     $session->text('notes_create', ['title' => 'Secret plan', 'summary' => 'Plan.', 'body' => 'Some private text.']);
 
     $log = (string) file_get_contents($this->home.'/log.jsonl');
@@ -172,17 +169,18 @@ it('names every tool in its skill and its instructions', function (): void {
     }
 });
 
-it('picks the same target again after the service restarted', function (): void {
+it('does not pick by code again after the service restarted: the code ended with it', function (): void {
+    $this->tui = openAcme($this->home);
     $session = new McpSession($this->home);
     $session->initialize();
-    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $session->text('target_use', ['code' => $this->tui->code]);
 
     Tool::cli($this->home, ['stop']);
     Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
 
     $answer = $session->call('notes_index');
     expect($answer['isError'])->toBeTrue()
-        ->and($answer['content'][0]['text'])->toContain("project 'Acme' is locked")->not->toContain('target_use');
+        ->and($answer['content'][0]['text'])->toContain('target_use');
 });
 
 it('installs its skill for Claude Code', function (): void {
@@ -197,7 +195,7 @@ it('passes an explicit empty folder on, so a note moves out of its folder, and l
     $this->tui = openAcme($this->home);
     $session = new McpSession($this->home);
     $session->initialize();
-    $session->text('target_use', ['kind' => 'project', 'slug' => 'acme']);
+    $session->text('target_use', ['code' => $this->tui->code]);
     $note = json_decode($session->text('notes_create', ['folder' => 'how-to', 'title' => 'Deploy', 'summary' => 'How to deploy.', 'body' => 'Run it.']), true)['note'];
 
     $moved = json_decode($session->text('notes_update', ['id' => $note['id'], 'folder' => '']), true)['note'];

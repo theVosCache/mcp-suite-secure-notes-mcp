@@ -144,7 +144,7 @@ it('locks when its TUI goes away, locks, idles out, or the CLI locks it', functi
         ->and(lockedOf($this->svc, 'acme'))->toBeTrue();
 });
 
-it('wipes every key and refuses held calls when the service stops', function (): void {
+it('wipes every key and every code when the service stops', function (): void {
     $viewer = $this->svc->client('viewer');
     $unlocker = new Unlocker($viewer);
     $unlocker->open('project', 'acme');
@@ -159,33 +159,28 @@ it('wipes every key and refuses held calls when the service stops', function ():
         ->and($this->svc->state()->runKey()->isWiped())->toBeTrue();
 });
 
-it('holds an AI call on a locked container while its TUI is open, and runs it on unlock', function (): void {
+it('answers an AI call on a locked container at once, and runs it through the viewer\'s code once unlocked', function (): void {
     $viewer = $this->svc->client('viewer');
     $unlocker = new Unlocker($viewer);
-    $unlocker->open('project', 'acme');
+    $opened = $unlocker->open('project', 'acme');
     $mcp = $this->svc->client('mcp', 'claude-code');
 
-    $id = $mcp->send('container.check', ['kind' => 'project', 'slug' => 'acme']);
-    expect($mcp->answer($id))->toBeNull()
-        ->and($viewer->events('call.held')[0]['data'])->toBe(['kind' => 'project', 'slug' => 'acme', 'client' => 'claude-code', 'method' => 'container.check']);
+    // Locked: no code yet, and nothing waits.
+    expect($opened)->not->toHaveKey('code')
+        ->and($mcp->client->error('container.check', ['kind' => 'project', 'slug' => 'acme'])['code'])->toBe('refused')
+        ->and($mcp->client->error('session.use', ['kind' => 'project', 'slug' => 'acme'])['code'])->toBe('code_needed');
 
     $unlocker->unlock(UnlockCredentials::typed(KEYRING_PASSWORD));
-    expect($mcp->answer($id))->toBe(['result' => ['unlocked' => true, 'items' => 0]]);
+    $mcp->call('session.use', ['code' => $unlocker->code]);
+    expect($mcp->call('container.check', ['kind' => 'project', 'slug' => 'acme']))->toBe(['unlocked' => true, 'items' => 0])
+        ->and($viewer->events('call.held'))->toBe([]);
 
     $log = (string) file_get_contents($this->home.'/log.jsonl');
-    expect($log)->toContain('"client":"claude-code"')->toContain('"method":"container.check"')->toContain('"target":"project:acme"')->toContain('"ok":true')
-        ->and(json_decode(trim($log), true))->toHaveKeys(['time', 'client', 'method', 'target', 'ok'])->not->toHaveKey('params');
-});
-
-it('answers a held call with locked when nobody unlocks in time, and at once with no TUI open', function (): void {
-    $mcp = $this->svc->client('mcp');
-    expect(fn () => $mcp->call('container.check', ['kind' => 'project', 'slug' => 'acme']))->toThrow(ServiceError::class, 'is locked');
-
-    (new Unlocker($this->svc->client('viewer')))->open('project', 'acme');
-    $id = $mcp->send('container.check', ['kind' => 'project', 'slug' => 'acme']);
-    $this->svc->timers->fire();
-
-    expect($mcp->answer($id)['error']['code'])->toBe('locked');
+    $last = json_decode(collect(explode("\n", trim($log)))->last(), true);
+    expect($last)->toMatchArray(['client' => 'claude-code', 'method' => 'container.check', 'target' => 'project:acme', 'ok' => true])
+        ->and($last['access'])->toStartWith('ai-')
+        ->and($log)->not->toContain($unlocker->code)->not->toContain(str_replace('-', '', $unlocker->code))
+        ->and($last)->not->toHaveKey('params');
 });
 
 it('refuses an AI the keyring, container changes, unlocking and locking', function (string $method): void {
@@ -235,28 +230,4 @@ it('makes a container with its own password from records made in the client', fu
 
     expect($unlocker->unlock(UnlockCredentials::typed('own password')))->toBe(['private'])
         ->and($this->cli->transcript())->not->toContain('own password')->not->toContain($records['recovery_key']);
-});
-
-it('lets go of a held call once it timed out, was answered, or its client went away', function (): void {
-    $viewer = $this->svc->client('viewer');
-    $unlocker = new Unlocker($viewer);
-    $unlocker->open('project', 'acme');
-    $mcp = $this->svc->client('mcp');
-
-    for ($i = 0; $i < 3; $i++) {
-        $mcp->send('container.check', ['kind' => 'project', 'slug' => 'acme']);
-        $this->svc->timers->fire();
-    }
-    expect($this->svc->state()->waitingEntries())->toBe(0);
-
-    $gone = $this->svc->client('mcp');
-    $gone->send('container.check', ['kind' => 'project', 'slug' => 'acme']);
-    expect($this->svc->state()->waitingEntries())->toBe(1);
-    $gone->client->disconnect();
-    expect($this->svc->state()->waitingEntries())->toBe(0);
-
-    $id = $mcp->send('container.check', ['kind' => 'project', 'slug' => 'acme']);
-    $unlocker->unlock(UnlockCredentials::typed(KEYRING_PASSWORD));
-    expect($mcp->answer($id)['result']['unlocked'])->toBeTrue()
-        ->and($this->svc->state()->waitingEntries())->toBe(0);
 });

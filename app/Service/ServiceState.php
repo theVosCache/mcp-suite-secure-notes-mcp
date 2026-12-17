@@ -6,6 +6,8 @@ namespace App\Service;
 
 use App\Access\AccessRequest;
 use App\Access\AccessToken;
+use App\Access\CodeBinding;
+use App\Access\ViewerCodes;
 use App\Actions\Containers\OpenContainer;
 use App\Containers\ContainerSession;
 use App\Containers\ContainerStore;
@@ -20,14 +22,13 @@ use App\Vault\ReadOnlyVault;
 use App\Vault\VaultFactory;
 use Closure;
 use TheVosCache\McpSuite\Service\Server\Call;
-use TheVosCache\McpSuite\Service\Server\Deferred;
 use TheVosCache\McpSuite\Service\Server\Service;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
 
 /**
  * What the service holds: its run key, the unlocked containers with their holders, which TUI is the own TUI of which
- * container, and the calls waiting on a locked container. Only the service process makes one; every client goes
- * through the service API.
+ * container, the viewer codes with the AI sessions bound to them, and the access tokens. Only the service process
+ * makes one; every client goes through the service API.
  */
 final class ServiceState
 {
@@ -38,11 +39,6 @@ final class ServiceState
 
     /** @var array<string, int> the own TUI of a container: "kind:slug" => connection id */
     private array $tuis = [];
-
-    /** @var array<int, array{deferred: Deferred, targets: list<array{kind: ContainerKind, slug: string}>, run: Closure(): void}> calls waiting for an unlock */
-    private array $waiting = [];
-
-    private int $nextWaiting = 0;
 
     /** @var array<string, AccessRequest> requests for access waiting for the user, by id */
     public array $requests = [];
@@ -59,15 +55,17 @@ final class ServiceState
     /** @var Closure(): int the clock, in seconds (tests set their own) */
     public Closure $now;
 
+    public readonly ViewerCodes $codes;
+
     public function __construct(
         public readonly string $home,
         public readonly ServiceLog $log,
         public readonly CallLog $calls,
         public readonly CryptoService $crypto,
         public readonly int $idleSeconds,
-        public readonly int $waitSeconds,
     ) {
         $this->now = static fn (): int => time();
+        $this->codes = new ViewerCodes(fn (): int => ($this->now)());
     }
 
     public static function keyOf(string $kind, string $slug): string
@@ -206,6 +204,8 @@ final class ServiceState
         }
         $held->session->close();
         unset($this->held[$key]);
+        // A viewer whose container is locked has no code any more (decision 6).
+        $this->codes->endFor($key, $why === 'stopping' ? 'stopped' : 'locked', $service);
         [$kind, $slug] = explode(':', $key, 2);
         $service->emit('lock.changed', ['kind' => $kind, 'slug' => $slug, 'locked' => true, 'why' => $why]);
         $this->log->write("locked {$key} ({$why}).");
@@ -281,39 +281,17 @@ final class ServiceState
     }
 
     /**
-     * Whether a TUI is open that could unlock this container: its own TUI, or for a space the TUI of a project it is
-     * linked to.
-     */
-    public function canBeUnlocked(ContainerConfig $config): bool
-    {
-        if ($this->tuiOf($config) !== null) {
-            return true;
-        }
-        if (! $config->isSpace()) {
-            return false;
-        }
-        foreach ($config->links as $link) {
-            foreach ($this->store()->all() as $project) {
-                if ($project->id === $link->projectId && $this->tuiOf($project) !== null) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Run work on unlocked containers: the base (whose session the work gets) and, for a call through a project on a
-     * linked space, that space too. Now when all are plain or held; held for up to the wait time while a TUI that can
-     * unlock each locked one is open (event call.held); else refused with `locked`. Every container the work uses is
-     * touched (idle lock), and AI calls are written to the call log with the container they worked on.
+     * linked space, that space too. An AI (`mcp`) works only through its access token or its binding to the viewer of
+     * the base (the viewer code rework); a call never waits for an unlock (decision 12): a locked container answers
+     * `locked` at once. Every container the work uses is touched (idle lock), and AI calls are written to the call log
+     * with the container they worked on.
      *
      * @param  Closure(ContainerSession): array<string, mixed>  $work
      * @param  ContainerConfig|null  $space  a linked space of $base the call works on
-     * @return array<string, mixed>|Deferred
+     * @return array<string, mixed>
      */
-    public function whenUnlocked(Call $call, ContainerConfig $base, Closure $work, ?ContainerConfig $space = null): array|Deferred
+    public function whenUnlocked(Call $call, ContainerConfig $base, Closure $work, ?ContainerConfig $space = null): array
     {
         $configs = $space instanceof ContainerConfig ? [$base, $space] : [$base];
         $target = $space ?? $base;
@@ -321,115 +299,58 @@ final class ServiceState
         if ($token instanceof AccessToken) {
             return $this->runWithAccess($call, $token, $configs, $base, $target, $work);
         }
-        $run = function () use ($call, $configs, $base, $target, $work): array {
-            $held = $this->held($base);
-            $session = $held instanceof HeldContainer ? $held->session : resolve(OpenContainer::class)->execute($base);
-            foreach ($configs as $config) {
-                $this->touch($config);
-            }
-            try {
-                $result = $work($session);
-                $this->logCall($call, $target, true);
-
-                return $result;
-            } catch (ServiceError $error) {
+        $binding = null;
+        if ($call->connection->kind === 'mcp') {
+            $binding = $this->codes->bindingOf($call->connection->id);
+            if (! $binding instanceof CodeBinding || $binding->target !== self::keyOf($base->kind->value, $base->slug)) {
                 $this->logCall($call, $target, false);
 
-                throw $error;
+                throw new ServiceError('code_needed', "Reaching '{$base->name}' needs the code its viewer shows at the top right: ask the user for it.");
             }
-        };
-
-        $locked = array_values(array_filter($configs, $this->isLocked(...)));
-        if ($locked === []) {
-            return $run();
+            $binding->lastCall = ($this->now)();
         }
-        foreach ($locked as $config) {
-            if (! $this->canBeUnlocked($config) || $this->waitSeconds <= 0) {
-                $this->logCall($call, $target, false);
+        foreach ($configs as $config) {
+            if ($this->isLocked($config)) {
+                $this->logCall($call, $target, false, $binding?->id);
 
                 throw $this->lockedError($config);
             }
         }
+        $held = $this->held($base);
+        $session = $held instanceof HeldContainer ? $held->session : resolve(OpenContainer::class)->execute($base);
+        foreach ($configs as $config) {
+            $this->touch($config);
+        }
+        try {
+            $result = $work($session);
+            $this->logCall($call, $target, true, $binding?->id);
 
-        $deferred = new Deferred;
-        $id = ++$this->nextWaiting;
-        $this->waiting[$id] = [
-            'deferred' => $deferred,
-            'targets' => array_map(fn (ContainerConfig $config): array => ['kind' => $config->kind, 'slug' => $config->slug], $configs),
-            'run' => function () use ($deferred, $run): void {
-                try {
-                    $deferred->resolve($run());
-                } catch (ServiceError $error) {
-                    $deferred->reject($error);
-                }
-            },
-        ];
-        $first = $locked[0];
-        $cancel = $call->service->timers()->after((float) $this->waitSeconds, function () use ($deferred, $first, $target, $call): void {
-            $this->logCall($call, $target, false);
-            $deferred->reject($this->lockedError($first));
-        });
-        $deferred->onCancel($cancel);
-        // Answered, timed out, or the client went away: the waiting call and its closures are let go at once.
-        $deferred->onCancel(function () use ($id): void {
-            unset($this->waiting[$id]);
-        });
-        $call->service->emit('call.held', [
-            'kind' => $first->kind->value,
-            'slug' => $first->slug,
-            'client' => (string) $call->connection->name,
-            'method' => $call->method,
-        ]);
+            return $result;
+        } catch (ServiceError $error) {
+            $this->logCall($call, $target, false, $binding?->id);
 
-        return $deferred;
-    }
-
-    /**
-     * Run the calls whose containers are all unlocked now.
-     */
-    public function resumeWaiting(): void
-    {
-        foreach ($this->waiting as $waiting) {
-            if ($waiting['deferred']->isDone()) {
-                continue;
-            }
-            foreach ($waiting['targets'] as $target) {
-                $config = $this->find($target['kind'], $target['slug']);
-                if (! $config instanceof ContainerConfig || $this->isLocked($config)) {
-                    continue 2;
-                }
-            }
-            ($waiting['run'])();
+            throw $error;
         }
     }
 
     /**
-     * Answer every waiting call with `locked` (the service ends).
+     * Whether this connection holds a valid access token for the project.
      */
-    public function refuseWaiting(): void
+    public function hasToken(int $connection, string $projectId): bool
     {
-        foreach ($this->waiting as $waiting) {
-            $waiting['deferred']->reject(new ServiceError('locked', 'The service is stopping; everything is locked.'));
+        $this->forgetExpired();
+        foreach ($this->tokens as $token) {
+            if ($token->connection === $connection && $token->projectId === $projectId) {
+                return true;
+            }
         }
-        $this->waiting = [];
-    }
 
-    /**
-     * How many calls are kept waiting (entries, done or not; done ones are removed at once).
-     */
-    public function waitingEntries(): int
-    {
-        return count($this->waiting);
-    }
-
-    public function waitingCount(): int
-    {
-        return count(array_filter($this->waiting, fn (array $waiting): bool => ! $waiting['deferred']->isDone()));
+        return false;
     }
 
     public function lockedError(ContainerConfig $config): ServiceError
     {
-        return new ServiceError('locked', "The {$config->kind->value} '{$config->name}' is locked: ask the user to open it in its TUI (securenotes {$config->kind->value} {$config->slug}) and unlock it.");
+        return new ServiceError('locked', "The {$config->kind->value} '{$config->name}' is locked: ask the user to open it in its viewer (securenotes {$config->kind->value} {$config->slug}) and unlock it.");
     }
 
     private function logCall(Call $call, ContainerConfig $config, bool $ok, ?string $access = null): void
@@ -521,7 +442,13 @@ final class ServiceState
             foreach ($configs as $config) {
                 $this->touch($config);
             }
-            $session = $this->sessionOf($base) ?? resolve(OpenContainer::class)->execute($base);
+            $held = $this->held($base);
+            // A project a viewer holds is read through a read-only view with a token's rights (decision 11): the
+            // project's own notes and info are never written with a token. The view is not closed: the key is the
+            // viewer's.
+            $session = $held instanceof HeldContainer
+                ? new ContainerSession($base, new ReadOnlyVault($held->session->vault(), "The project's own notes and info are never written with an access token: ask the user to open the project in its viewer and give you its code."), null)
+                : ($this->sessionOf($base) ?? resolve(OpenContainer::class)->execute($base));
             try {
                 $result = $work($session);
                 $this->logCall($call, $target, true, $token->id);
@@ -589,8 +516,8 @@ final class ServiceState
     {
         $this->requests = [];
         $this->tokens = [];
-        $this->refuseWaiting();
         $this->wipeAll($service, 'stopping');
+        $this->codes->clear();
         $this->runKey?->wipe();
     }
 }

@@ -30,6 +30,9 @@ final class Unlocker
     /** @var array<string, mixed>|null the tui.open answer */
     private ?array $opened = null;
 
+    /** The viewer's code while its container is open and unlocked (the viewer code rework); null while locked. */
+    public ?string $code = null;
+
     public function __construct(private readonly Caller $service) {}
 
     /**
@@ -37,7 +40,10 @@ final class Unlocker
      */
     public function open(string $kind, string $slug): array
     {
-        return $this->opened = $this->service->call('tui.open', ['kind' => $kind, 'slug' => $slug]);
+        $this->opened = $this->service->call('tui.open', ['kind' => $kind, 'slug' => $slug]);
+        $this->keepCode($this->opened);
+
+        return $this->opened;
     }
 
     /**
@@ -97,7 +103,37 @@ final class Unlocker
      */
     public function lock(): array
     {
+        $this->code = null;
+
         return array_values(array_map(strval(...), (array) $this->service->call('lock')['locked']));
+    }
+
+    /**
+     * A new code; the AI sessions that used the old one lose their access.
+     */
+    public function renewCode(): string
+    {
+        $this->code = (string) $this->service->call('tui.code.renew')['code'];
+
+        return $this->code;
+    }
+
+    /**
+     * The container was locked elsewhere (the idle lock, `securenotes lock`): its code ended.
+     */
+    public function forgetCode(): void
+    {
+        $this->code = null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $answer
+     */
+    private function keepCode(array $answer): void
+    {
+        if (isset($answer['code']) && is_string($answer['code'])) {
+            $this->code = $answer['code'];
+        }
     }
 
     /**
@@ -136,7 +172,10 @@ final class Unlocker
             $keyring?->wipe();
         }
 
-        return array_values((array) $this->service->call('unlock', ['seals' => (object) $seals])['unlocked']);
+        $answer = $this->service->call('unlock', ['seals' => (object) $seals]);
+        $this->keepCode($answer);
+
+        return array_values((array) $answer['unlocked']);
     }
 
     /**

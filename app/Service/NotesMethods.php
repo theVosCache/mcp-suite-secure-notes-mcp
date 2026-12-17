@@ -20,19 +20,21 @@ use App\Projects\ProjectInfoOperations;
 use Closure;
 use InvalidArgumentException;
 use TheVosCache\McpSuite\Service\Server\Call;
-use TheVosCache\McpSuite\Service\Server\Deferred;
 use TheVosCache\McpSuite\Service\Server\Handler;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
 
 /**
- * The notes, the project info and the review, run in the service on unlocked containers (decision 8 for how an AI
- * picks its target). An `mcp` client works on the project or space its session picked (session.use); a TUI on the
- * container it opened; the CLI and dashboard name `kind` and `slug`. What an AI writes through a project is
+ * The notes, the project info and the review, run in the service on unlocked containers. An `mcp` client works on the
+ * project or space its session picked (session.use): with a viewer's code, or by slug for a project it holds an access
+ * token for (the viewer code rework); a TUI on the container it opened; the CLI and dashboard name `kind` and `slug`. What an AI writes through a project is
  * unreviewed until the user approves it; every AI write passes the fixed checks.
  */
 final readonly class NotesMethods implements Handler
 {
     public const string TARGET = 'target';
+
+    /** How an AI session picked its target: `code` (bound to a viewer's code) or `token` (an access token). */
+    public const string VIA = 'via';
 
     /** Service method => the operation (mdvrc's tool name). */
     public const array NOTES = [
@@ -59,7 +61,7 @@ final readonly class NotesMethods implements Handler
         return ['session.use', ...array_keys(self::NOTES), ...array_keys(self::PROJECT_INFO), 'review.list', 'review.approve', 'review.revert'];
     }
 
-    public function handle(Call $call): array|Deferred
+    public function handle(Call $call): array
     {
         return match (true) {
             $call->method === 'session.use' => $this->use($call),
@@ -73,14 +75,39 @@ final readonly class NotesMethods implements Handler
     }
 
     /**
-     * An AI session picks its project or space (decision 8); picking another switches.
+     * An AI session picks its project or space: with the code its viewer shows (bound while the code lives), or by
+     * slug for a project this session holds a valid access token for. With a token for the project a code is not
+     * needed: the token is kept (decision 11). Picking again switches.
      *
      * @return array<string, mixed>
      */
     private function use(Call $call): array
     {
-        $config = $this->state->containerOf($call);
-        $call->connection->attributes[self::TARGET] = ServiceState::keyOf($config->kind->value, $config->slug);
+        $connection = $call->connection;
+        $code = $call->params['code'] ?? null;
+        $tokenFirst = false;
+        if (is_string($code) && trim($code) !== '') {
+            $key = $this->state->codes->targetOf($connection->id, $code, $call->service);
+            [$kind, $slug] = explode(':', $key, 2);
+            $config = $this->state->find(ContainerKind::from($kind), $slug) ?? throw ServiceError::notFound('That viewer\'s container no longer exists.');
+            if ($config->isSpace() || ! $this->state->hasToken($connection->id, $config->id)) {
+                $this->state->codes->bind($connection->id, (string) $connection->name, $code, $call->service);
+                $via = 'code';
+            } else {
+                $this->state->codes->unbind($connection->id, null, $call->service);
+                $via = 'token';
+                $tokenFirst = true;
+            }
+        } else {
+            $config = $this->state->containerOf($call);
+            if ($config->isSpace() || ! $this->state->hasToken($connection->id, $config->id)) {
+                throw new ServiceError('code_needed', "Picking '{$config->name}' needs the code its viewer shows at the top right (or, for a project, an access token): ask the user for the code.");
+            }
+            $this->state->codes->unbind($connection->id, null, $call->service);
+            $via = 'token';
+        }
+        $connection->attributes[self::TARGET] = ServiceState::keyOf($config->kind->value, $config->slug);
+        $connection->attributes[self::VIA] = $via;
 
         return [
             'target' => (new ContainerMethods($this->state))->describe($config),
@@ -90,13 +117,15 @@ final readonly class NotesMethods implements Handler
                 'mode' => $space->mode->value,
                 'locked' => $space->isLocked(),
             ], $this->linked($config)),
+            'via' => $via,
+            ...($tokenFirst ? ['token_first' => true] : []),
         ];
     }
 
     /**
-     * @return array<string, mixed>|Deferred
+     * @return array<string, mixed>
      */
-    private function notes(Call $call, string $operation): array|Deferred
+    private function notes(Call $call, string $operation): array
     {
         $base = $this->baseOf($call);
         $space = $call->params['space'] ?? null;
@@ -130,9 +159,9 @@ final readonly class NotesMethods implements Handler
     }
 
     /**
-     * @return array<string, mixed>|Deferred
+     * @return array<string, mixed>
      */
-    private function projectInfo(Call $call, string $operation): array|Deferred
+    private function projectInfo(Call $call, string $operation): array
     {
         $base = $this->baseOf($call);
         if ($base->isSpace()) {
@@ -153,9 +182,9 @@ final readonly class NotesMethods implements Handler
 
     /**
      * @param  Closure(ContainerSession, list<LinkedSpace>): array<string, mixed>  $work
-     * @return array<string, mixed>|Deferred
+     * @return array<string, mixed>
      */
-    private function review(Call $call, Closure $work): array|Deferred
+    private function review(Call $call, Closure $work): array
     {
         $base = $this->baseOf($call);
 
@@ -222,6 +251,9 @@ final readonly class NotesMethods implements Handler
      */
     private function baseOf(Call $call): ContainerConfig
     {
+        if ($call->connection->kind === 'mcp') {
+            $this->checkBinding($call);
+        }
         $key = match ($call->connection->kind) {
             'mcp' => $call->connection->attributes[self::TARGET] ?? null,
             'viewer' => $call->connection->attributes[TuiMethods::OPENED] ?? null,
@@ -235,6 +267,28 @@ final readonly class NotesMethods implements Handler
 
         return $this->state->find(ContainerKind::from($kind), $slug)
             ?? throw ServiceError::notFound('The picked project or space no longer exists.');
+    }
+
+    /**
+     * An AI session picked by code whose code ended is told why once (`code_ended`), and its pick is cleared.
+     */
+    private function checkBinding(Call $call): void
+    {
+        $connection = $call->connection;
+        if (($connection->attributes[self::VIA] ?? null) !== 'code' || $this->state->codes->bindingOf($connection->id) !== null) {
+            return;
+        }
+        unset($connection->attributes[self::TARGET], $connection->attributes[self::VIA]);
+        $reason = $this->state->codes->takeEnded($connection->id) ?? 'exited';
+        $message = match ($reason) {
+            'locked' => 'The viewer was locked, so its code ended: ask the user to unlock it and give you the new code.',
+            'renewed' => 'The user made a new code in the viewer: ask the user for the new code.',
+            'dropped' => 'The user dropped this session from the viewer: ask the user for the code if you should go on.',
+            'stopped' => 'The service restarted, so the code ended: ask the user to unlock the viewer and give you the new code.',
+            default => 'The viewer was closed, so its code ended: ask the user to open it and give you its code.',
+        };
+
+        throw new ServiceError('code_ended', $message, ['reason' => $reason]);
     }
 
     /**

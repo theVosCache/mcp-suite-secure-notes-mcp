@@ -28,7 +28,6 @@ use App\Templates\TemplateStore;
 use App\Vault\VaultMigrator;
 use InvalidArgumentException;
 use TheVosCache\McpSuite\Service\Server\Call;
-use TheVosCache\McpSuite\Service\Server\Deferred;
 use TheVosCache\McpSuite\Service\Server\Handler;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
 use Throwable;
@@ -36,8 +35,7 @@ use Throwable;
 /**
  * Projects and spaces: list, create, rename, delete, links, an own container's records, and protection changes. A
  * container with its own password is made, and its records changed, in the client (the password stays there); the
- * service gets the records and stores them. container.check runs on an unlocked container and waits while it is
- * locked with a TUI open (held calls).
+ * service gets the records and stores them. container.check runs on an unlocked container; it never waits.
  */
 final readonly class ContainerMethods implements Handler
 {
@@ -52,11 +50,11 @@ final readonly class ContainerMethods implements Handler
         ];
     }
 
-    public function handle(Call $call): array|Deferred
+    public function handle(Call $call): array
     {
         try {
             return match ($call->method) {
-                'container.list' => ['containers' => $this->list()],
+                'container.list' => ['containers' => $this->list($call)],
                 'container.create' => $this->create($call),
                 'container.rename' => $this->rename($call),
                 'container.delete' => $this->delete($call),
@@ -76,11 +74,12 @@ final readonly class ContainerMethods implements Handler
     }
 
     /**
-     * Every project and space as clients see them: plain configs only, never a key.
+     * Every project and space as clients see them: plain configs only, never a key. An AI also sees whether each
+     * viewer is open and unlocked (so it can ask for its code) and whether it holds a token for it.
      *
      * @return list<array<string, mixed>>
      */
-    public function list(): array
+    public function list(?Call $call = null): array
     {
         $store = $this->state->store();
         $projects = $store->all();
@@ -98,7 +97,7 @@ final readonly class ContainerMethods implements Handler
                     $linked[] = ['space' => $space->slug, 'mode' => $link->mode->value];
                 }
             }
-            $containers[] = [...$this->describe($project), 'linked' => $linked];
+            $containers[] = [...$this->describe($project), 'linked' => $linked, ...$this->forAi($call, $project)];
         }
         foreach ($spaces as $space) {
             $links = [];
@@ -107,10 +106,25 @@ final readonly class ContainerMethods implements Handler
                     $links[] = ['project' => $byId[$link->projectId], 'mode' => $link->mode->value];
                 }
             }
-            $containers[] = [...$this->describe($space), 'links' => $links];
+            $containers[] = [...$this->describe($space), 'links' => $links, ...$this->forAi($call, $space)];
         }
 
         return $containers;
+    }
+
+    /**
+     * @return array<string, bool>
+     */
+    private function forAi(?Call $call, ContainerConfig $config): array
+    {
+        if (! $call instanceof Call || $call->connection->kind !== 'mcp') {
+            return [];
+        }
+
+        return [
+            'viewer_unlocked' => $this->state->tuiOf($config) !== null && ! $this->state->isLocked($config),
+            'token' => ! $config->isSpace() && $this->state->hasToken($call->connection->id, $config->id),
+        ];
     }
 
     /**
@@ -297,11 +311,14 @@ final readonly class ContainerMethods implements Handler
     }
 
     /**
-     * @return array<string, mixed>|Deferred
+     * @return array<string, mixed>
      */
-    private function check(Call $call): array|Deferred
+    private function check(Call $call): array
     {
         $config = $this->state->containerOf($call);
+        if ($call->connection->kind === 'mcp' && ($call->connection->attributes[NotesMethods::TARGET] ?? null) !== ServiceState::keyOf($config->kind->value, $config->slug)) {
+            throw ServiceError::refused('An AI checks only the project or space it picked.');
+        }
 
         return $this->state->whenUnlocked($call, $config, fn (ContainerSession $session): array => [
             'unlocked' => true,

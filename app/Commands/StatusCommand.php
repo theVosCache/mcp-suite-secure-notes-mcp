@@ -30,8 +30,8 @@ final class StatusCommand extends ToolCommand
             $tui = $container['tui'] ? ', open in a TUI' : '';
             $this->line("  {$container['kind']} {$container['slug']}: {$state}{$tui}");
         }
-        if ($status['held_calls'] > 0) {
-            $this->line("{$status['held_calls']} AI call(s) wait for an unlock.");
+        foreach ($status['codes'] ?? [] as $code) {
+            $this->line("  {$code['kind']} {$code['slug']}: its viewer shows a code, used by {$code['sessions']} AI session(s)");
         }
         foreach ($status['problems'] as $problem) {
             $this->warn($problem);

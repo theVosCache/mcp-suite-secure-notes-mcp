@@ -21,7 +21,7 @@ use Throwable;
  */
 final class McpSession
 {
-    /** @var array{kind: string, slug: string}|null */
+    /** @var array{kind: string, slug: string, via: string}|null how this session picked (never the code) */
     public ?array $target = null;
 
     public string $client = 'an AI';
@@ -92,7 +92,7 @@ final class McpSession
     }
 
     /**
-     * Calls the service as an `mcp` client. A call on a locked container may wait up to the unlock wait.
+     * Calls the service as an `mcp` client. A call on a locked container is answered at once.
      *
      * @param  array<string, mixed>  $params
      * @return array<string, mixed>
@@ -104,8 +104,9 @@ final class McpSession
         if (! $this->service instanceof ServiceClient) {
             $this->service = $this->definition->client(['client' => 'mcp', 'name' => $this->client]);
             $this->service->onReconnect(function (ServiceClient $client): void {
-                if ($this->target !== null) {
-                    $client->call('session.use', $this->target);
+                // A pick by code ended with the old service run (its codes went with it); a token pick is sent again.
+                if ($this->target !== null && $this->target['via'] === 'token') {
+                    $client->call('session.use', ['kind' => $this->target['kind'], 'slug' => $this->target['slug']]);
                 }
             });
         }
@@ -115,7 +116,7 @@ final class McpSession
             if ($this->keys !== [] && $this->tokenUntil <= time()) {
                 $this->forgetKeys();
             }
-            if ($this->keys !== [] && $this->target === ['kind' => 'project', 'slug' => $this->tokenProject]) {
+            if ($this->keys !== [] && $this->target !== null && $this->target['via'] === 'token' && $this->target['kind'] === 'project' && $this->target['slug'] === $this->tokenProject) {
                 $params['access_keys'] = array_map(fn (?string $key): string => base64_encode((string) $key), array_filter($this->keys, is_string(...)));
             }
         }

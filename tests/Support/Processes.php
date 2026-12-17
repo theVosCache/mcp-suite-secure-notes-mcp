@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Service\SecureNotesService;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 use TheVosCache\McpSuite\Service\Client\ServiceClient;
@@ -93,7 +94,7 @@ final class Processes
      */
     public static function client(string $home, string $kind = 'cli', array $identity = []): ServiceClient
     {
-        return new ServiceClient(self::socket($home), ['client' => $kind, 'name' => 'test', ...$identity], 1, null, 'securenotes');
+        return new ServiceClient(self::socket($home), ['client' => $kind, 'name' => 'test', ...$identity], SecureNotesService::API, null, 'securenotes');
     }
 
     /**

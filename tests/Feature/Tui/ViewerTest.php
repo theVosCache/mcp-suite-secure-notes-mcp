@@ -88,18 +88,16 @@ it('locks the container in the service on Esc, and when the TUI goes away', func
     expect(containerLocked($this, 'acme'))->toBeTrue();
 });
 
-it('rings and says which AI waits when a call is held, and runs it after the unlock', function (): void {
-    [$viewer] = viewerOf($this, 'project', 'acme');
-    $ai = $this->svc->client('mcp', 'claude-code');
-    $ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
-    $id = $ai->send('notes.index');
-
-    $viewer->tick();
-    expect($this->bells)->toHaveCount(1)
-        ->and(Render::text($viewer->build(), 140))->toContain('claude-code waits on project acme');
+it('has no code while locked, and a code an AI can use after the unlock', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    expect($data->unlocker->code)->toBeNull();
 
     unlockScreen($viewer);
-    expect($ai->answer($id)['result'])->toHaveKey('project');
+    $ai = $this->svc->client('mcp', 'claude-code');
+    $ai->call('session.use', ['code' => $data->unlocker->code]);
+
+    expect($ai->call('notes.index'))->toHaveKey('project')
+        ->and($this->bells)->toBe([]);
 });
 
 it('writes a note in the TUI, reviewed at once, and approves what an AI wrote', function (): void {
@@ -124,7 +122,7 @@ it('writes a note in the TUI, reviewed at once, and approves what an AI wrote', 
         ->and($data->review)->toBe([]);
 
     $ai = $this->svc->client('mcp', 'claude-code');
-    $ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $ai->call('session.use', ['code' => $data->unlocker->code]);
     $ai->call('notes.create', ['title' => 'From the AI', 'summary' => 'An AI note.', 'body' => 'Hello.']);
     $viewer->tick();
     expect(Render::text($viewer->build(), 110, 30))->toContain('◆')->toContain('Review (1)');

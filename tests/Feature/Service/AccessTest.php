@@ -70,7 +70,8 @@ it('lets an approved AI read a locked project and its spaces without a TUI, the 
     $keys = approvedKeys($this, $this->ai);
     $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
 
-    expect(fn () => $this->ai->call('notes.index'))->toThrow(ServiceError::class, 'locked');
+    // Without its keys a token session has no other way in: there is no viewer code.
+    expect($this->ai->client->error('notes.index')['code'])->toBe('code_needed');
 
     $index = $this->ai->call('notes.index', ['access_keys' => $keys]);
     $inTeam = $this->ai->call('notes.create', ['access_keys' => $keys, 'space' => 'team', 'title' => 'Plan', 'summary' => 'x', 'body' => 'y']);
@@ -98,10 +99,10 @@ it('hands the seals out once, logs token calls without the keys, and keeps no ke
 it('refuses the keys from another connection, after expiry, after a revoke, and after the AI went away', function (): void {
     $keys = approvedKeys($this, $this->ai, '1h');
     $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    // Another connection holds no token: it cannot pick the project, nor use the keys.
     $other = $this->svc->client('mcp', 'claude-code');
-    $other->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
-
-    expect(fn () => $other->call('notes.index', ['access_keys' => $keys]))->toThrow(ServiceError::class, 'access token');
+    expect($other->client->error('session.use', ['kind' => 'project', 'slug' => 'acme'])['code'])->toBe('code_needed')
+        ->and($other->client->error('notes.index', ['access_keys' => $keys])['code'])->toBe('no_target');
 
     $this->svc->now += 3601;
     expect(fn () => $this->ai->call('notes.index', ['access_keys' => $keys]))->toThrow(ServiceError::class, 'access token');
@@ -210,18 +211,19 @@ it('keeps the waiting request\'s key pair when a second request is refused', fun
 });
 
 it('writes refused token calls to the call log', function (): void {
-    $keys = approvedKeys($this, $this->ai);
-    $other = $this->svc->client('mcp', 'replayer');
-    $other->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
-    expect(fn () => $other->call('notes.index', ['access_keys' => $keys]))->toThrow(ServiceError::class);
+    $keys = approvedKeys($this, $this->ai, '1h');
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $this->svc->now += 3601;
+    expect(fn () => $this->ai->call('notes.index', ['access_keys' => $keys]))->toThrow(ServiceError::class);
 
+    $keys = approvedKeys($this, $this->ai);
     $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
     $bad = $keys;
     $bad[app(ContainerStore::class)->find('acme')->id] = base64_encode(random_bytes(32));
     expect(fn () => $this->ai->call('notes.index', ['access_keys' => $bad]))->toThrow(ServiceError::class);
 
     $lines = array_map(fn (string $line): array => json_decode($line, true), explode("\n", trim((string) file_get_contents($this->home.'/log.jsonl'))));
-    expect($lines[0])->toMatchArray(['client' => 'replayer', 'ok' => false, 'target' => 'project:acme'])
+    expect($lines[0])->toMatchArray(['client' => 'claude-code', 'ok' => false, 'target' => 'project:acme'])
         ->and($lines[1])->toMatchArray(['client' => 'claude-code', 'ok' => false])
         ->and($lines[1])->toHaveKey('access');
 });
@@ -258,8 +260,8 @@ it('drops its keys in the MCP session when the token no longer opens the project
     $seal = base64_encode($this->crypto->seal((string) app(ContainerKeys::class)->masterKey($config, $keyring), base64_decode($listed['public_key'])));
     $keyring->wipe();
     $this->dashboard->call('access.approve', ['id' => $first['code'], 'seals' => [$config->id => $seal]]);
-    $session->target = ['kind' => 'project', 'slug' => 'acme'];
-    $this->ai->call('session.use', $session->target);
+    $session->target = ['kind' => 'project', 'slug' => 'acme', 'via' => 'token'];
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
     expect($session->accessStatus()['holding_keys_for'])->toBe('acme');
 
     $tui = new Unlocker($viewer = $this->svc->client('viewer'));
