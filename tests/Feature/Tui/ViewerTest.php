@@ -326,3 +326,24 @@ it('drops the session the first d named, also when the list moved before the sec
     expect(array_column($data->sessions, 'client'))->toBe(['codex'])
         ->and(Render::text($viewer->build(), 140))->toContain('already left');
 });
+
+it('cancels an armed drop when the code changed before the second press, and asks again', function (): void {
+    [$viewer, $data] = viewerOf($this, 'project', 'acme');
+    unlockScreen($viewer);
+    $first = $this->svc->client('mcp', 'claude-code');
+    $first->call('session.use', ['code' => $data->unlocker->code]);
+    $viewer->tick();
+    Keys::type($viewer, 'd');
+
+    // The code changes (a lock and unlock; a reconnect does the same) and another session binds to the new one.
+    Keys::press($viewer, KeyCode::Esc);
+    unlockScreen($viewer);
+    $second = $this->svc->client('mcp', 'codex');
+    $second->call('session.use', ['code' => $data->unlocker->code]);
+    $viewer->tick();
+    Keys::type($viewer, 'd');
+    $viewer->tick();
+
+    expect(array_column($data->sessions, 'client'))->toBe(['codex'])
+        ->and(Render::text($viewer->build(), 140))->toContain('Press d again to drop codex');
+});

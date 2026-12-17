@@ -29,6 +29,9 @@ final class OverviewTab implements Tab
     /** The AI session the first d named: the second d drops that one, wherever the list moved it. */
     private ?string $armedSession = null;
 
+    /** The code that was live when a key was armed: a new code (a lock, a reconnect, a renew) cancels the confirm. */
+    private ?string $armedCode = null;
+
     public function __construct(private readonly ViewerData $data) {}
 
     public function title(): string
@@ -94,8 +97,9 @@ final class OverviewTab implements Tab
             return;
         }
         $key = strtolower($event->char);
-        $armed = $this->armed;
+        $armed = $this->armedCode === $this->data->unlocker->codeId ? $this->armed : null;
         $this->armed = null;
+        $this->armedCode = $this->data->unlocker->codeId;
         if ($key === 'h') {
             $this->data->toggleCode();
         }
