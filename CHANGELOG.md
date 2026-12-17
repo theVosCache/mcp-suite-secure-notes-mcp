@@ -5,6 +5,26 @@ versioning.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-17
+
+### Changed
+- **An AI reaches an open project or space only with its viewer's code** (breaking for AI use). An unlocked viewer
+  shows a code (`XXX-YYY`) at its top right; `target_use` with that code binds the AI session to it. The code ends when
+  the viewer locks (Esc, the idle lock, `securenotes lock`) or closes, when the viewer makes a new code or drops the
+  session, and when the service restarts; the AI is told why. A pick by kind and slug works only with a valid access
+  token, which comes first while it lasts.
+- Service API version 2 (`tui.code.renew`, `tui.ai.list`, `tui.ai.drop`, `code` on `session.use`, the `code_*`
+  errors, `ai.bound`/`ai.unbound`/`code.limited` events). Every part is replaced at once by `self-update`.
+- A token call on a project its viewer holds reads it read-only, as the token's rights say.
+- `securenotes status` lists the viewer codes in use (never the codes).
+
+### Added
+- The viewer shows its code and the AI sessions using it; `h` hides the code, `d` drops a session, `c` makes a new code.
+- Limits on wrong codes: 5 per AI session, then a minute; 30 a minute across the service, then a minute for everyone.
+
+### Removed
+- Held calls: a call on a locked project or space answers at once; `SECURENOTES_UNLOCK_WAIT_SECONDS` is gone.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

@@ -8,8 +8,9 @@ process per container (section 8).
 
 Status: **designed and implemented by one developer with an AI assistant. It has not been reviewed by an independent
 security expert.** A review after the build is planned (decision 17 of `docs/plan/secure_notes.md` in the workspace).
-Built so far: phases 1 to 7 of the build plan (the crypto, the service, containers, links, unlocking, the notes,
-review and project info in the service, the MCP server, the dashboard, the container TUIs and access tokens).
+Built: phases 1 to 8 of the build plan (the crypto, the service, containers, links, unlocking, the notes, review and
+project info in the service, the MCP server, the dashboard, the container viewers, access tokens and the release),
+and the viewer code rework (0.2.0: an AI reaches an open viewer only with its code).
 
 Code to read alongside this page: `app/Crypto/CryptoService.php`, `app/Vault/*`, `app/Keyring/*`,
 `app/Containers/*`, `app/Unlock/*`, `app/Handover/*`, `app/Service/*`, `app/Client/*`.
@@ -192,12 +193,37 @@ on its idle lock. A space unlocked through one project is used by another projec
 password again**, for as long as it stays unlocked; each project still reaches it only with its own link's mode, and
 only while linked.
 
-**Held calls**: an AI call on a locked container waits up to `SECURENOTES_UNLOCK_WAIT_SECONDS` (default 50) while a
-TUI that can unlock it is open, and the service sends `call.held` so that TUI can ring and say which client waits;
-unlocked in time, the call runs, else it is answered `locked`. With no such TUI open, it is answered `locked` at once.
+**Viewer codes** (the viewer code rework, `docs/plan/secure_notes_viewer_codes.md`): an AI reaches a container a viewer
+has open only with that viewer's code.
+
+- **Made.** When a viewer's container is open to use (unlocked, or with no password) the service makes a code of six
+  characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (`random_int`), shown as `XXX-YYY`, about 887 million codes. It
+  keeps only an HMAC-SHA256 of it with a key made for this service run, and never the code: the code is answered once,
+  to its own viewer (`unlock`, `tui.open`, `tui.code.renew`). A code is never issued twice in a run.
+- **Bound.** `session.use` with the code binds that MCP connection to the viewer's container: a project with its
+  linked spaces by each link's mode now, or a space alone. Several sessions can bind to one code; the viewer lists
+  them (`tui.ai.list`, the client name as the client reported it) and can drop one. Every notes and project info call
+  of a bound session runs on the viewer's unlocked session, with the rights an AI has through a viewer: writes through
+  a project are unreviewed and checked, a linked space is written only through a write link.
+- **Ended.** The code and every binding to it end when the viewer locks (Esc, the idle lock, `securenotes lock`,
+  named or all, also for a container without a password), when the viewer's connection ends, when it makes a new
+  code, and when the service stops. A dropped session ends alone. The next call of an ended session answers
+  `code_ended` with the reason, once; after that it has no pick. A new service run knows nothing of the old codes:
+  `securenotes mcp` says the code ended (`stopped`) itself.
+- **Limited.** Five wrong codes on one connection refuse codes there for a minute; thirty wrong codes in a minute
+  across the service refuse every code for a minute and warn the open viewers (`code.limited`).
+- **No other way in.** A pick by kind and slug is refused (`code_needed`) unless the connection holds a valid access
+  token for that project (section 8a). Nothing waits for an unlock: a call on a locked container answers `locked` at
+  once (held calls are gone).
+- **Kept out of logs.** The call log notes the binding's id per call, never the code; no event, status or other
+  client's answer holds it (a test checks the recorded socket lines and the logs).
+- **What it does not give.** The code is a capability, not cryptography: any process of the same user that has the
+  code can use it while the viewer is unlocked (the socket is the user's own, as before; section 9, 11). The code is in
+  the AI's chat transcript; it is worthless once the viewer locks or exits. The client name in the viewer's list is
+  what the client reported, not proven.
 
 **Notes in the service** (phase 4): every notes call runs in the service on the unlocked session. An AI session first
-picks its project or space (`session.use`, decision 8); it reads the project's linked spaces that are unlocked and
+picks its project or space (`session.use`: with a viewer's code, above, or by slug with an access token, 8a); it reads the project's linked spaces that are unlocked and
 writes one only with a write link, checked on every call with the link as it is then. What an AI writes through a
 project is stored as unreviewed (inside the encrypted note) until the user approves it in the project's TUI; an AI's
 delete of a reviewed note only asks. Every AI write passes the fixed checks (`NoteChecks`: secrets, steering text,
@@ -208,21 +234,23 @@ and kinds only, never note text.
 
 **The TUIs** (phase 6): a container TUI asks for the password on its own lock screen, unlocks in its process and
 hands over only seals (above); what was typed is overwritten with `sodium_memzero` and the form cleared right after.
-Esc locks the container in the service; quitting, a killed terminal or a closed window ends its connection, which
+It shows its code at the top right while unlocked (a key hides it), lists the AI sessions that use it, and can drop
+one or make a new code. Esc locks the container in the service; quitting, a killed terminal or a closed window ends its connection, which
 locks it. The dashboard's lock is a screen lock, as in mdvrc: it checks the keyring credentials on a copy of
 `keyring.json` (unlocked and wiped at once) and holds nothing. Opening a container TUI from the dashboard starts a new
 process (`securenotes <kind> <slug>`, with the home folder on its command line, no secrets).
 
 **The MCP server** (`securenotes mcp`, one per AI session, phase 5) is a thin client of kind `mcp`: every tool is one
 service call, it never reads a file in the home, holds no key, and writes nothing but the protocol to stdout. It keeps
-only the client name (as the client reported it) and the session's pick.
+only the client name (as the client reported it) and how the session picked (kind, slug, by code or by token); it
+does not keep the code.
 
 **Client kinds** decide what each client may call (`app/Service/SecureNotesService.php`): an `mcp` client (an AI) can
 never call the keyring, container changes, `unlock` or `lock`; only a TUI (`viewer`) can open and unlock; the CLI and
 the dashboard manage. The client name is what the client reported; it is logged, never trusted.
 
-**Ending**: on `service.stop`, `self-update`, SIGTERM, SIGINT and SIGHUP the service answers held calls with
-`locked`, wipes every master key and the run key, and removes its socket. A crash or SIGKILL loses the keys with the
+**Ending**: on `service.stop`, `self-update`, SIGTERM, SIGINT and SIGHUP the service ends every viewer code, wipes
+every master key, the run key and the codes' hash key, and removes its socket. A crash or SIGKILL loses the keys with the
 process.
 
 ## 8a. Access tokens
@@ -247,7 +275,10 @@ Decision 9: mdvrc's model, with the keys sent per call.
   for **this call only** a session per container: the project read-only (`ReadOnlyVault`), each linked space by its
   link's mode at that moment, and wipes the decoded keys and those sessions when the call ends. The base64 copies of
   the keys in the request (in the service's and the MCP process's memory, and in socket buffers) are not wiped by the
-  tool; PHP frees them with the request. A container a TUI holds is used as it is. What an AI
+  tool; PHP frees them with the request. A linked space a viewer holds is used as it is, by its link's mode; a
+  project a viewer holds is read through a read-only view, so the token's rights hold also then. The session picks the
+  project by kind and slug (only with a valid token), and while the token lasts it comes first, also when the user
+  gives the viewer's code (decision 11 of the viewer code rework). What an AI
   writes through the project is unreviewed and checked, as always; the project's own notes and info are never written
   with a token. The call log marks such calls with the token's id; the keys are never logged.
 - **Ending.** At its end time, when the user revokes it in the dashboard, or when the MCP connection goes away, the
@@ -276,12 +307,15 @@ call** (same user, 0600, never logged); only a protection change (a new master k
 11. **Same-user access**: anything running as the same user can connect to the service's socket and act as a client
     of any kind (it can claim to be a TUI), read process memory, or read the files. Client kinds keep honest clients
     apart; they are not a security boundary against such a process.
-12. **A shared space is unlocked for every linked project** while any TUI holds it (decision 16): a second project's
-    TUI and its AI sessions use it without the space's password.
+12. **A shared space is unlocked for every linked project** while any viewer holds it (decision 16): a second
+    project's viewer, and the AI sessions bound to its code, use it without the space's password.
 13. **libsodium is not a FIPS 140 validated module.**
 14. **The logs can be edited** by anyone with write access to the home.
 15. **Access tokens** hand an AI process the master keys for as long as they last, and send them over the socket with
     each call (section 8a).
+16. **A viewer code is a bearer code**: whoever has it (any same-user process, anyone who reads the AI's chat while
+    the viewer is unlocked) reaches what the viewer has open, until the viewer locks, closes or makes a new code. Wrong
+    guesses are limited, but six characters are short: the limit, not the length, keeps guessing out.
 
 ## 10. How to check the claims
 
@@ -289,7 +323,10 @@ call** (same user, 0600, never logged); only a protection change (a new master k
   `HardwareKeyTest`, `SealedHandoverTest` cover sections 2 to 6, including a flipped bit, a file copied under another
   id, a wrong key, a seal for another keyring, every policy change, and a seal for another run, container or vault
   generation. `Service/UnlockTest`, `Service/SharedSpacesTest` and `Service/ServiceProcessTest` cover section 8: the
-  recorded socket lines, one TUI per container, every way of locking, held calls, shared spaces, SIGTERM and
-  `service.stop`.
+  recorded socket lines, one TUI per container, every way of locking, shared spaces, SIGTERM and `service.stop`.
+  `Service/ViewerCodesTest` covers the viewer codes: their shape, binding to the right container, several sessions,
+  drop and renew, every way a code ends (also for a container without a password), no pick by slug without a token,
+  the token first, nothing waiting, the limits on wrong codes, no reissued code, and no code in a log, an event, the
+  status or another client's answer. `Service/AccessTest` covers 8a.
 - Look at an encrypted vault file: it starts with `SNV1` and contains no readable text.
 - Read `app/Crypto/CryptoService.php` (all primitive calls) and `app/Handover/SealedHandover.php`.
