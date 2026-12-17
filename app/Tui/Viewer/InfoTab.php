@@ -224,15 +224,56 @@ final class InfoTab extends ViewerListTab
     }
 
     /**
+     * Wraps text to the pane by display width, on grapheme boundaries (never inside a character, also in a long word
+     * or text without spaces), so the text the user approves is shown as it is.
+     *
      * @return list<string>
      */
     private function wrap(string $text, int $width): array
     {
         $lines = [];
         foreach (explode("\n", $text) as $line) {
-            foreach ($line === '' ? [''] : explode("\n", wordwrap($line, $width, "\n", true)) as $piece) {
-                $lines[] = $piece;
+            array_push($lines, ...$this->wrapLine($line, $width));
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function wrapLine(string $line, int $width): array
+    {
+        if ($line === '') {
+            return [''];
+        }
+        $lines = [];
+        $current = '';
+        foreach (preg_split('/(\s+)/u', $line, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
+            if (mb_strwidth($current.$word) <= $width) {
+                $current .= $word;
+
+                continue;
             }
+            if (trim($current) !== '') {
+                $lines[] = rtrim($current);
+            }
+            $current = '';
+            if (trim($word) === '') {
+                continue;
+            }
+            // A word wider than the pane is cut between graphemes.
+            preg_match_all('/\X/u', $word, $graphemes);
+            foreach ($graphemes[0] as $grapheme) {
+                if ($current !== '' && mb_strwidth($current.$grapheme) > $width) {
+                    $lines[] = $current;
+                    $current = '';
+                }
+                $current .= $grapheme;
+            }
+        }
+        if ($current !== '' || $lines === []) {
+            $lines[] = rtrim($current);
         }
 
         return $lines;

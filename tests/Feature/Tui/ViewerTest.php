@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Client\KeyringEditor;
 use App\Client\OwnRecords;
+use App\Tui\Viewer\InfoTab;
 use App\Tui\Viewer\ViewerData;
 use App\Tui\Viewer\ViewerScreen;
 use App\Unlock\UnlockCredentials;
@@ -378,4 +379,22 @@ it('shows an AI\'s project info request in full before it is saved on a', functi
     $viewer->tick();
     expect($data->infoRequests)->toBe([])
         ->and(collect($data->info['fields'])->firstWhere('key', $field['key'])['value'])->toBe($long);
+});
+
+it('wraps a request\'s text on characters, never inside one, also without spaces', function (): void {
+    [, $data] = viewerOf($this, 'project', 'acme');
+    $tab = new InfoTab($data);
+    $wrap = fn (string $text, int $width): array => (fn (): array => $this->wrap($text, $width))->call($tab);
+    $cjk = str_repeat('東京都港区六本木一丁目', 6);
+    $mixed = 'Café déjà vu: '.str_repeat('naïve—', 12).' 👩‍💻 done';
+
+    foreach ([$cjk => 17, $mixed => 13] as $text => $width) {
+        $lines = $wrap($text, $width);
+        foreach ($lines as $line) {
+            expect(mb_check_encoding($line, 'UTF-8'))->toBeTrue()
+                ->and(mb_strwidth($line))->toBeLessThanOrEqual($width);
+        }
+        expect(str_replace(' ', '', implode('', $lines)))->toBe(str_replace(' ', '', $text));
+    }
+    expect(count($wrap($cjk, 17)))->toBeGreaterThan(1);
 });
