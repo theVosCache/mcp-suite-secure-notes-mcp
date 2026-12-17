@@ -48,7 +48,7 @@ final class TargetUse extends Tool
         $picked = $answer['target'];
         // The code is not kept: only what was picked and how.
         $target = ['kind' => (string) $picked['kind'], 'slug' => (string) $picked['slug'], 'via' => (string) ($answer['via'] ?? 'code')];
-        $session->target = $target;
+        $session->picked($target);
         $session->listChanged = $first;
         $state = $target['via'] === 'token'
             ? (($answer['token_first'] ?? false) === true ? 'through your access token, which comes first while it lasts (the project read-only)' : 'through your access token (the project read-only)')

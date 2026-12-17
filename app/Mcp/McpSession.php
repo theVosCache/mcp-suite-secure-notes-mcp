@@ -29,8 +29,32 @@ final class McpSession
     /** Set when the session's tool list changed; the server tells the client after its answer. */
     public bool $listChanged = false;
 
-    /** Set when the service restarted under a pick by code: the next call says the code ended (`stopped`). */
+    /** Set when the service restarted under a pick by code: the next notes call says the code ended (`stopped`). */
     private bool $endedByRestart = false;
+
+    /**
+     * Once after the service restarted under a pick by code: why the session has no pick any more. Null otherwise.
+     */
+    public function takeRestartNotice(): ?string
+    {
+        if (! $this->endedByRestart) {
+            return null;
+        }
+        $this->endedByRestart = false;
+
+        return 'The securenotes service restarted, so the viewer\'s code ended: ask the user to unlock the viewer and give you the new code.';
+    }
+
+    /**
+     * A new pick: what happened to an earlier one no longer needs saying.
+     *
+     * @param  array{kind: string, slug: string, via: string}  $target
+     */
+    public function picked(array $target): void
+    {
+        $this->target = $target;
+        $this->endedByRestart = false;
+    }
 
     private ?ServiceClient $service = null;
 
@@ -132,10 +156,8 @@ final class McpSession
         try {
             return $this->service->call($method, $params, 75.0);
         } catch (ServiceError $error) {
-            if ($this->endedByRestart && $error->errorCode === 'no_target') {
-                $this->endedByRestart = false;
-
-                throw new ServiceError('code_ended', 'The securenotes service restarted, so the viewer\'s code ended: ask the user to unlock the viewer and give you the new code.', ['reason' => 'stopped']);
+            if ($error->errorCode === 'no_target' && ($notice = $this->takeRestartNotice()) !== null) {
+                throw new ServiceError('code_ended', $notice, ['reason' => 'stopped']);
             }
             if ($error->errorCode === 'code_ended') {
                 // The pick is gone in the service; the notes tools are no longer listed.

@@ -23,7 +23,8 @@ trait CallsService
     {
         try {
             if ($needsTarget && $session->target === null) {
-                return Response::error($this->noTarget($session));
+                // A tool that needs no pick may have met the restart first: the reason is still said once.
+                return Response::error($session->takeRestartNotice() ?? $this->noTarget($session));
             }
 
             return Response::text((string) json_encode($session->call($method, $params), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));

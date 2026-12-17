@@ -188,6 +188,31 @@ it('says the code ended once after the service restarted, and does not pick by c
         ->and($again['content'][0]['text'])->toContain('target_use')->not->toContain('restarted');
 });
 
+it('says the code ended after a restart also when a tool without a pick met the restart first, and not after a new pick', function (): void {
+    $this->tui = openAcme($this->home);
+    $session = new McpSession($this->home);
+    $session->initialize();
+    $session->text('target_use', ['code' => $this->tui->code]);
+
+    Tool::cli($this->home, ['stop']);
+    Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
+    $session->text('targets_list');
+
+    $answer = $session->call('notes_index');
+    expect($answer['isError'])->toBeTrue()
+        ->and($answer['content'][0]['text'])->toContain('restarted')->toContain('new code');
+
+    // A new pick after a restart: nothing more is said about the old one.
+    $this->tui = openAcme($this->home);
+    $session->text('target_use', ['code' => $this->tui->code]);
+    Tool::cli($this->home, ['stop']);
+    Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
+    $session->text('targets_list');
+    $this->tui = openAcme($this->home);
+    $session->text('target_use', ['code' => $this->tui->code]);
+    expect($session->text('notes_index'))->toContain('"project"');
+});
+
 it('installs its skill for Claude Code', function (): void {
     $folder = $this->home.'/skills';
 
