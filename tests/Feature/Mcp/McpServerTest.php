@@ -169,7 +169,7 @@ it('names every tool in its skill and its instructions', function (): void {
     }
 });
 
-it('does not pick by code again after the service restarted: the code ended with it', function (): void {
+it('says the code ended once after the service restarted, and does not pick by code again', function (): void {
     $this->tui = openAcme($this->home);
     $session = new McpSession($this->home);
     $session->initialize();
@@ -180,7 +180,12 @@ it('does not pick by code again after the service restarted: the code ended with
 
     $answer = $session->call('notes_index');
     expect($answer['isError'])->toBeTrue()
-        ->and($answer['content'][0]['text'])->toContain('target_use');
+        ->and($answer['content'][0]['text'])->toContain('restarted')->toContain('new code');
+
+    // Said once: then the session simply has no pick.
+    $again = $session->call('notes_index');
+    expect($again['isError'])->toBeTrue()
+        ->and($again['content'][0]['text'])->toContain('target_use')->not->toContain('restarted');
 });
 
 it('installs its skill for Claude Code', function (): void {

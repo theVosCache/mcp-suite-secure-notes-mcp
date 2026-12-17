@@ -29,6 +29,9 @@ final class McpSession
     /** Set when the session's tool list changed; the server tells the client after its answer. */
     public bool $listChanged = false;
 
+    /** Set when the service restarted under a pick by code: the next call says the code ended (`stopped`). */
+    private bool $endedByRestart = false;
+
     private ?ServiceClient $service = null;
 
     /** The key pair of a request waiting for the user's approval: the secret half never leaves this process. */
@@ -104,9 +107,14 @@ final class McpSession
         if (! $this->service instanceof ServiceClient) {
             $this->service = $this->definition->client(['client' => 'mcp', 'name' => $this->client]);
             $this->service->onReconnect(function (ServiceClient $client): void {
-                // A pick by code ended with the old service run (its codes went with it); a token pick is sent again.
+                // A pick by code ended with the old service run (its codes went with it): the next call says so once.
+                // A token pick is sent again.
                 if ($this->target !== null && $this->target['via'] === 'token') {
                     $client->call('session.use', ['kind' => $this->target['kind'], 'slug' => $this->target['slug']]);
+                } elseif ($this->target !== null) {
+                    $this->target = null;
+                    $this->listChanged = true;
+                    $this->endedByRestart = true;
                 }
             });
         }
@@ -124,6 +132,16 @@ final class McpSession
         try {
             return $this->service->call($method, $params, 75.0);
         } catch (ServiceError $error) {
+            if ($this->endedByRestart && $error->errorCode === 'no_target') {
+                $this->endedByRestart = false;
+
+                throw new ServiceError('code_ended', 'The securenotes service restarted, so the viewer\'s code ended: ask the user to unlock the viewer and give you the new code.', ['reason' => 'stopped']);
+            }
+            if ($error->errorCode === 'code_ended') {
+                // The pick is gone in the service; the notes tools are no longer listed.
+                $this->target = null;
+                $this->listChanged = true;
+            }
             if (isset($params['access_keys']) && $error->errorCode === 'refused' && str_contains($error->getMessage(), 'access token')) {
                 $this->forgetKeys();
             }

@@ -48,12 +48,20 @@ final class ViewerCodes
 
     private int $next = 0;
 
+    /** @var array<string, true> the hashes of every code issued in this run: a code is never issued twice */
+    private array $issued = [];
+
+    /** @var Closure(): string */
+    private readonly Closure $generate;
+
     /**
      * @param  Closure(): int  $now
+     * @param  (Closure(): string)|null  $generate  makes a code in the XXX-YYY shape (tests give their own)
      */
-    public function __construct(private readonly Closure $now)
+    public function __construct(private readonly Closure $now, ?Closure $generate = null)
     {
         $this->key = random_bytes(32);
+        $this->generate = $generate ?? AccessCode::generate(...);
     }
 
     /**
@@ -62,8 +70,13 @@ final class ViewerCodes
     public function issue(int $viewer, string $target, Service $service, string $reason = 'renewed'): string
     {
         $this->end($viewer, $reason, $service);
-        $code = AccessCode::generate();
-        $this->codes[$viewer] = new ViewerCode('vc-'.(++$this->next), $viewer, $target, $this->hash($code), ($this->now)());
+        // A code is never issued twice in a run: not to two viewers at once, and an ended code never comes back.
+        do {
+            $code = ($this->generate)();
+            $hash = $this->hash($code);
+        } while (isset($this->issued[$hash]));
+        $this->issued[$hash] = true;
+        $this->codes[$viewer] = new ViewerCode('vc-'.(++$this->next), $viewer, $target, $hash, ($this->now)());
 
         return $code;
     }
@@ -87,6 +100,16 @@ final class ViewerCodes
             if ($binding->codeId === $code->id) {
                 $this->unbind($connection, $reason, $service);
             }
+        }
+    }
+
+    /**
+     * End every code (`securenotes lock`, the service stops).
+     */
+    public function endAll(string $reason, Service $service): void
+    {
+        foreach (array_keys($this->codes) as $viewer) {
+            $this->end($viewer, $reason, $service);
         }
     }
 
@@ -228,6 +251,7 @@ final class ViewerCodes
         $this->codes = [];
         $this->bindings = [];
         $this->ended = [];
+        $this->issued = [];
         $old = $this->key;
         $this->key = random_bytes(32);
         sodium_memzero($old);

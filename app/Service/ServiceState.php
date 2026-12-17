@@ -198,14 +198,15 @@ final class ServiceState
      */
     public function wipe(string $key, Service $service, string $why): bool
     {
+        // A viewer whose container is locked has no code any more (decision 6), also a container without a password,
+        // which has no key to wipe.
+        $this->codes->endFor($key, $why === 'stopping' ? 'stopped' : 'locked', $service);
         $held = $this->held[$key] ?? null;
         if ($held === null) {
             return false;
         }
         $held->session->close();
         unset($this->held[$key]);
-        // A viewer whose container is locked has no code any more (decision 6).
-        $this->codes->endFor($key, $why === 'stopping' ? 'stopped' : 'locked', $service);
         [$kind, $slug] = explode(':', $key, 2);
         $service->emit('lock.changed', ['kind' => $kind, 'slug' => $slug, 'locked' => true, 'why' => $why]);
         $this->log->write("locked {$key} ({$why}).");
@@ -218,6 +219,7 @@ final class ServiceState
      */
     public function wipeAll(Service $service, string $why): array
     {
+        $this->codes->endAll($why === 'stopping' ? 'stopped' : 'locked', $service);
         $wiped = [];
         foreach (array_keys($this->held) as $key) {
             $this->wipe($key, $service, $why);

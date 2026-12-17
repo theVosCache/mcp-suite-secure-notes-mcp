@@ -258,3 +258,35 @@ it('never puts the code in a log, an event, the status or another client\'s answ
         ->and(json_encode($aiAnswers))->not->toContain($code)->not->toContain($plain)
         ->and($this->cli->transcript())->not->toContain($code);
 });
+
+it('ends the code of a viewer without a password on securenotes lock, named or all', function (string $kind, bool $named): void {
+    $this->cli->call('container.create', ['name' => 'Open', 'kind' => $kind, 'protection' => 'none']);
+    $open = new Unlocker($this->svc->client('viewer'));
+    $open->open($kind, 'open');
+    $this->ai->call('session.use', ['code' => $open->code]);
+
+    $this->cli->call('lock', $named ? ['kind' => $kind, 'slug' => 'open'] : []);
+
+    expect($this->ai->client->error('notes.index')['reason'])->toBe('locked')
+        ->and(array_column($this->svc->state()->codes->summary(), 'slug'))->not->toContain('open');
+})->with([
+    'a plain project, named' => ['project', true],
+    'a plain project, all' => ['project', false],
+    'a plain space, named' => ['space', true],
+    'a plain space, all' => ['space', false],
+]);
+
+it('never issues a code twice in a service run, also not one that ended', function (): void {
+    $sequence = ['AAA-AAA', 'AAA-AAA', 'BBB-BBB', 'AAA-AAA', 'BBB-BBB', 'CCC-CCC'];
+    $codes = new ViewerCodes(fn (): int => 1_800_000_000, function () use (&$sequence): string {
+        return array_shift($sequence);
+    });
+
+    $first = $codes->issue(1, 'project:acme', $this->svc->service);
+    $second = $codes->issue(2, 'project:other', $this->svc->service);
+    $codes->end(1, 'locked', $this->svc->service);
+    $third = $codes->issue(1, 'project:acme', $this->svc->service);
+
+    expect([$first, $second, $third])->toBe(['AAA-AAA', 'BBB-BBB', 'CCC-CCC'])
+        ->and($sequence)->toBe([]);
+});
