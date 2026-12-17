@@ -15,7 +15,9 @@ final class InfoTab extends ViewerListTab
 {
     public function title(): string
     {
-        return 'Project info';
+        $waiting = count($this->viewer->infoRequests);
+
+        return 'Project info'.($waiting === 0 ? '' : " ({$waiting})");
     }
 
     protected function listTitle(): string
@@ -41,8 +43,13 @@ final class InfoTab extends ViewerListTab
     protected function detail(): string
     {
         $field = $this->field();
+        $requests = '';
+        if ($this->viewer->infoRequests !== []) {
+            $lines = array_map(fn (array $request): string => "  {$request['client']} (says so itself): {$request['summary']}", $this->viewer->infoRequests);
+            $requests = "AI requests (a approves the first, r denies it):\n".implode("\n", $lines)."\n\n";
+        }
 
-        return match ($field['type'] ?? '') {
+        return $requests.match ($field['type'] ?? '') {
             'list' => implode("\n", array_map(fn (string $item): string => "- {$item}", (array) ($field['value'] ?? []))),
             'table' => $this->table((array) ($field['value'] ?? [])),
             default => (string) ($field['value'] ?? ''),
@@ -51,11 +58,22 @@ final class InfoTab extends ViewerListTab
 
     protected function keys(): string
     {
-        return '↑↓ choose · e change the field · Tab next tab · Esc lock';
+        return '↑↓ choose · e change the field'.($this->viewer->infoRequests === [] ? '' : ' · a approve / r deny the AI request').' · Tab next tab · Esc lock';
     }
 
     protected function key(string $char): void
     {
+        $request = $this->viewer->infoRequests[0] ?? null;
+        if ($request !== null && $char === 'a') {
+            $this->viewer->act('project_info.approve', ['id' => $request['id']], "Saved: {$request['summary']}.");
+
+            return;
+        }
+        if ($request !== null && $char === 'r') {
+            $this->viewer->act('project_info.deny', ['id' => $request['id']], "Denied: {$request['summary']}.");
+
+            return;
+        }
         $field = $this->field();
         if ($char !== 'e' || $field === []) {
             return;

@@ -6,6 +6,7 @@ use App\Access\ViewerCodes;
 use App\Client\KeyringEditor;
 use App\Client\Unlocker;
 use App\Containers\ContainerKeys;
+use App\Containers\ContainerPaths;
 use App\Containers\ContainerStore;
 use App\Crypto\CryptoService;
 use App\Enums\ContainerKind;
@@ -302,4 +303,50 @@ it('gives codes and sessions ids that do not repeat in a new service run', funct
 
     expect($runs[1][0])->not->toBe($runs[2][0])
         ->and($runs[1][1])->not->toBe($runs[2][1]);
+});
+
+it('seals a new keyring container only to a public key a client checked this run', function (): void {
+    $state = $this->svc->state();
+    $path = app(ContainerPaths::class)->keyring();
+
+    // As after a restart: nothing checked yet.
+    $state->verifiedKeyringKey = null;
+    expect($this->cli->client->error('container.create', ['name' => 'Newclient', 'kind' => 'project', 'protection' => 'keyring'])['code'])->toBe('keyring_unverified')
+        ->and($this->cli->call('status')['keyring']['checked'])->toBeFalse();
+
+    // A key keyring.json does not hold is refused; the right one is taken.
+    expect($this->cli->client->error('keyring.verified', ['public_key' => base64_encode(random_bytes(32))])['code'])->toBe('refused');
+    $public = json_decode((string) file_get_contents($path), true)['keypair']['public'];
+    $this->cli->call('keyring.verified', ['public_key' => $public]);
+    expect($this->cli->call('container.create', ['name' => 'Newclient', 'kind' => 'project', 'protection' => 'keyring'])['container']['slug'])->toBe('newclient');
+
+    // keyring.json changed afterwards: refused again, also for a protection change to the keyring.
+    $data = json_decode((string) file_get_contents($path), true);
+    $data['keypair']['public'] = base64_encode((new CryptoService)->generateKeypair()['public']);
+    file_put_contents($path, json_encode($data));
+    expect($this->cli->client->error('container.create', ['name' => 'Second', 'kind' => 'project', 'protection' => 'keyring'])['code'])->toBe('keyring_unverified');
+    $this->cli->call('container.create', ['name' => 'Plain', 'kind' => 'project', 'protection' => 'none']);
+    $plain = new Unlocker($plainViewer = $this->svc->client('viewer'));
+    $plain->open('project', 'plain');
+    expect($plainViewer->client->error('container.protection', ['kind' => 'project', 'slug' => 'plain', 'protection' => 'keyring'])['code'])->toBe('keyring_unverified');
+});
+
+it('marks a note an AI wrote straight on a space as written by that AI, until the user changes it', function (): void {
+    $spaceViewer = $this->svc->client('viewer');
+    $space = new Unlocker($spaceViewer);
+    $space->open('space', 'team');
+    $this->ai->call('session.use', ['code' => $space->code]);
+    $note = $this->ai->call('notes.create', ['title' => 'Standard', 'summary' => 'A standard.', 'body' => 'Use Pint.'])['note'];
+
+    expect($note['written_by_ai'])->toBe('claude-code')
+        ->and($this->ai->call('notes.index')['space']['notes'][0]['written_by_ai'])->toBe('claude-code');
+
+    // Read through the project, the mark is there too.
+    $byProject = $this->svc->client('mcp', 'codex');
+    $byProject->call('session.use', ['code' => $this->tui->code]);
+    $team = collect($byProject->call('notes.index')['spaces'])->firstWhere('slug', 'team');
+    expect($team['notes'][0]['written_by_ai'])->toBe('claude-code');
+
+    $spaceViewer->call('notes.update', ['id' => $note['id'], 'body' => 'Use Pint and Rector.', 'expected_updated_at' => $note['updated_at']]);
+    expect($this->ai->call('notes.index')['space']['notes'][0])->not->toHaveKey('written_by_ai');
 });

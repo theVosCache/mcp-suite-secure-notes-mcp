@@ -25,7 +25,7 @@ final readonly class KeyringMethods implements Handler
 
     public function methods(): array
     {
-        return ['keyring.get', 'keyring.replace'];
+        return ['keyring.get', 'keyring.replace', 'keyring.verified'];
     }
 
     public function handle(Call $call): array
@@ -33,6 +33,7 @@ final readonly class KeyringMethods implements Handler
         return match ($call->method) {
             'keyring.get' => $this->get(),
             'keyring.replace' => $this->replace($call),
+            'keyring.verified' => $this->verified($call),
             default => throw ServiceError::notFound("No method {$call->method}."),
         };
     }
@@ -52,6 +53,25 @@ final readonly class KeyringMethods implements Handler
         $data = json_decode($contents, true);
 
         return ['keyring' => is_array($data) ? $data : null, 'hash' => hash('sha256', $contents)];
+    }
+
+    /**
+     * A client unlocked the keyring in its own process and found that its public key belongs to its secret half: the
+     * service seals new keyring containers to that key this run, as long as keyring.json still holds it.
+     *
+     * @return array<string, mixed>
+     */
+    private function verified(Call $call): array
+    {
+        $given = base64_decode($call->string('public_key'), true);
+        $current = self::current()['keyring'];
+        $public = is_array($current) ? KeyringConfig::fromArray($current)->keypair->publicKey() : null;
+        if ($given === false || $public === null || ! hash_equals($public, $given)) {
+            throw ServiceError::refused('That is not the public key keyring.json holds now.');
+        }
+        $this->state->verifiedKeyringKey = $public;
+
+        return ['verified' => true];
     }
 
     /**

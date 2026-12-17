@@ -347,3 +347,24 @@ it('cancels an armed drop when the code changed before the second press, and ask
     expect(array_column($data->sessions, 'client'))->toBe(['codex'])
         ->and(Render::text($viewer->build(), 140))->toContain('Press d again to drop codex');
 });
+
+it('shows an AI\'s project info request in the Project info tab and saves it on a', function (): void {
+    $this->cli->call('container.create', ['name' => 'Gamma', 'kind' => 'project', 'protection' => 'keyring', 'template' => 'conneqt']);
+    [$viewer, $data] = viewerOf($this, 'project', 'gamma');
+    unlockScreen($viewer);
+    $ai = $this->svc->client('mcp', 'claude-code');
+    $ai->call('session.use', ['code' => $data->unlocker->code]);
+    $field = collect($ai->call('project_info.get')['fields'])->firstWhere('type', 'text');
+    $preview = $ai->call('project_info.update', ['values' => [$field['key'] => 'Mattech']]);
+    $ai->call('project_info.update', ['values' => [$field['key'] => 'Mattech'], 'confirmation' => $preview['confirmation']]);
+    $viewer->tick();
+
+    expect(Render::text($viewer->build(), 140))->toContain('Project info (1)')->toContain('An AI asks to change the project info');
+    Keys::press($viewer, KeyCode::Tab, 4);
+    expect(Render::text($viewer->build(), 140))->toContain('claude-code (says so itself): Change')->toContain('Mattech');
+
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+    expect($data->infoRequests)->toBe([])
+        ->and(collect($data->info['fields'])->firstWhere('key', $field['key'])['value'])->toBe('Mattech');
+});

@@ -14,6 +14,7 @@ use App\Containers\ContainerStore;
 use App\Containers\Keypairs;
 use App\Crypto\CryptoService;
 use App\Data\ContainerConfig;
+use App\Data\KeyringConfig;
 use App\Enums\ContainerKind;
 use App\Handover\RunKey;
 use App\Support\CallLog;
@@ -56,6 +57,9 @@ final class ServiceState
     public Closure $now;
 
     public readonly ViewerCodes $codes;
+
+    /** The keyring public key (raw) a client checked against the keyring's secret in this run; new keyring containers are sealed only to it. */
+    public ?string $verifiedKeyringKey = null;
 
     public function __construct(
         public readonly string $home,
@@ -348,6 +352,17 @@ final class ServiceState
         }
 
         return false;
+    }
+
+    /**
+     * The keyring public key to seal a new master key to: only the one a client checked this run against the
+     * keyring's secret half (keyring.verified). A key changed in keyring.json since is refused.
+     */
+    public function requireVerifiedKeyring(): void
+    {
+        $current = KeyringMethods::current()['keyring'];
+        $public = is_array($current) ? KeyringConfig::fromArray($current)->keypair->publicKey() : null;
+        throw_if($public === null || $this->verifiedKeyringKey === null || ! hash_equals($this->verifiedKeyringKey, $public), ServiceError::class, 'keyring_unverified', 'Unlock the keyring first (in the dashboard, a viewer, or when the command asks), so its public key is checked before a new key is sealed to it.');
     }
 
     public function lockedError(ContainerConfig $config): ServiceError

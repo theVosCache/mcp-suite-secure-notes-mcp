@@ -281,7 +281,7 @@ final readonly class NoteService
         }
 
         $restored = Note::fromArray($id, $current->review->previous);
-        $this->store(new Note($id, $restored->title, $restored->folder, $restored->body, $restored->createdAt, $this->timestamp(), $restored->summary, $restored->table));
+        $this->store(new Note($id, $restored->title, $restored->folder, $restored->body, $restored->createdAt, $this->timestamp(), $restored->summary, $restored->table, null, $restored->aiWriter));
     }
 
     /**
@@ -330,6 +330,14 @@ final readonly class NoteService
             $before->review === null => new NoteReview(NoteReview::CHANGED, $this->writer->client, $note->updatedAt, $before->snapshot()),
             // Changed again before the user looked: still new, or changed since the same reviewed version.
             default => new NoteReview($before->review->status === NoteReview::NEW ? NoteReview::NEW : NoteReview::CHANGED, $this->writer->client, $note->updatedAt, $before->review->previous),
+        });
+
+        // Who wrote the text, for a later reader: an AI straight on a space is named (there is no review), the user's
+        // own change makes it theirs, and through a project the review names the AI.
+        $note = $note->withAiWriter(match (true) {
+            $this->writer->isUser() => null,
+            ! $this->writer->needsReview() => $this->writer->client,
+            default => $before?->aiWriter,
         });
 
         $this->store($note);

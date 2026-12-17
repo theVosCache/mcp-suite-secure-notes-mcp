@@ -65,6 +65,12 @@ final readonly class Keyring
         if ($public === null || $secret === null) {
             throw KeyringUnavailable::damaged();
         }
+        // A public key swapped in keyring.json would make new containers seal their keys to someone else's key.
+        if (! hash_equals($this->crypto->publicKeyFromSecret($secret), $public)) {
+            $this->crypto->wipe($secret);
+
+            throw KeyringUnavailable::tampered();
+        }
 
         return new UnlockedKeyring($keyring->id, $public, $secret, $this->crypto);
     }
@@ -78,8 +84,22 @@ final readonly class Keyring
      */
     public function verify(UnlockCredentials $credentials): UnlockMethodType
     {
-        [$masterKey, $type] = $this->unlock->unlockWithType($this->store->get()->encryption, $credentials);
-        $this->crypto->wipe($masterKey);
+        $keyring = $this->store->get();
+        [$masterKey, $type] = $this->unlock->unlockWithType($keyring->encryption, $credentials);
+        try {
+            $public = $keyring->keypair->publicKey();
+            $secret = $this->keypairs->secretKey($keyring->keypair, $masterKey);
+        } finally {
+            $this->crypto->wipe($masterKey);
+        }
+        if ($public === null || $secret === null) {
+            throw KeyringUnavailable::damaged();
+        }
+        $matches = hash_equals($this->crypto->publicKeyFromSecret($secret), $public);
+        $this->crypto->wipe($secret);
+        if (! $matches) {
+            throw KeyringUnavailable::tampered();
+        }
 
         return $type;
     }

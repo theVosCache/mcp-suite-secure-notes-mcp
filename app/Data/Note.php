@@ -9,7 +9,9 @@ use LogicException;
 
 /**
  * A note: markdown text, or a table of text cells. Both have a title, an optional folder (the virtual path) and a
- * summary for the notes index. A note an AI wrote through a project carries a review until the user approves it.
+ * summary for the notes index. A note an AI wrote through a project carries a review until the user approves it; a
+ * note an AI wrote straight on a space (no review) carries that AI's name until the user changes it (`aiWriter`), so a
+ * later reader knows the text came from an AI.
  */
 final readonly class Note
 {
@@ -31,6 +33,7 @@ final readonly class Note
         public ?string $summary = null,
         public ?Table $table = null,
         public ?NoteReview $review = null,
+        public ?string $aiWriter = null,
     ) {}
 
     /**
@@ -50,6 +53,7 @@ final readonly class Note
             summary: Excerpt::cleanSummary(is_string($data['summary'] ?? null) ? $data['summary'] : null),
             table: ($data['format'] ?? self::MARKDOWN) === self::TABLE && is_array($data['table'] ?? null) ? Table::fromStored($data['table']) : null,
             review: is_array($data['review'] ?? null) ? NoteReview::fromArray($data['review']) : null,
+            aiWriter: is_string($data['ai_writer'] ?? null) && $data['ai_writer'] !== '' ? $data['ai_writer'] : null,
         );
     }
 
@@ -60,7 +64,12 @@ final readonly class Note
 
     public function withReview(?NoteReview $review): self
     {
-        return new self($this->id, $this->title, $this->folder, $this->body, $this->createdAt, $this->updatedAt, $this->summary, $this->table, $review);
+        return new self($this->id, $this->title, $this->folder, $this->body, $this->createdAt, $this->updatedAt, $this->summary, $this->table, $review, $this->aiWriter);
+    }
+
+    public function withAiWriter(?string $client): self
+    {
+        return new self($this->id, $this->title, $this->folder, $this->body, $this->createdAt, $this->updatedAt, $this->summary, $this->table, $this->review, $client);
     }
 
     /**
@@ -122,7 +131,18 @@ final readonly class Note
             'created_at' => $this->createdAt,
             'updated_at' => $this->updatedAt,
         ] + ($this->table === null ? ['body' => $this->body] : ['table' => $this->table->toStored()])
-            + ($this->review === null ? [] : ['review' => $this->review->toArray()]);
+            + ($this->review === null ? [] : ['review' => $this->review->toArray()])
+            + ($this->aiWriter === null ? [] : ['ai_writer' => $this->aiWriter]);
+    }
+
+    /**
+     * Who wrote an unreviewed text: an AI that wrote straight on a space (the client name it reported).
+     *
+     * @return array<string, string>
+     */
+    private function provenance(): array
+    {
+        return $this->review === null && $this->aiWriter !== null ? ['written_by_ai' => $this->aiWriter] : [];
     }
 
     /**
@@ -139,7 +159,7 @@ final readonly class Note
             'summary' => $this->summary,
             'created_at' => $this->createdAt,
             'updated_at' => $this->updatedAt,
-        ] + $this->shape() + ($this->review === null ? [] : ['review' => $this->review->forAi()]);
+        ] + $this->shape() + ($this->review === null ? [] : ['review' => $this->review->forAi()]) + $this->provenance();
 
         if (! $withBody) {
             return $data;
@@ -166,7 +186,7 @@ final readonly class Note
             'summary_is_excerpt' => $this->summary === null,
         ] + $this->shape() + [
             'updated_at' => $this->updatedAt,
-        ] + ($this->review === null ? [] : ['unreviewed' => $this->review->status, 'written_by' => $this->review->by]);
+        ] + ($this->review === null ? [] : ['unreviewed' => $this->review->status, 'written_by' => $this->review->by]) + $this->provenance();
     }
 
     public function path(): string

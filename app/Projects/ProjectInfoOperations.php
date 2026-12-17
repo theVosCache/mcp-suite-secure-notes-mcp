@@ -20,7 +20,8 @@ use InvalidArgumentException;
  * The project info operations, run in the service on an unlocked project (ported from mdvrc's ProjectTools).
  * project_info reads the project info; project_info_update changes it in two calls: without `confirmation` it only
  * answers with a preview and a token, with the token (and the same values) it saves exactly that change, once the
- * user has agreed.
+ * user has agreed. From an AI the confirmed change is only a request (security review F7): the user approves it in the
+ * project's viewer, where it is saved if the info did not change in between.
  */
 final readonly class ProjectInfoOperations
 {
@@ -32,6 +33,7 @@ final readonly class ProjectInfoOperations
         private TemplateStore $templates,
         private ContainerStore $store,
         private ChangeConfirmations $confirmations,
+        private InfoRequests $requests,
     ) {}
 
     public function changes(string $tool): bool
@@ -43,7 +45,7 @@ final readonly class ProjectInfoOperations
      * @param  array<string, mixed>  $arguments
      * @return array<string, mixed>
      */
-    public function call(string $tool, array $arguments, ContainerSession $session, string $client): array
+    public function call(string $tool, array $arguments, ContainerSession $session, string $client, bool $byAi = false): array
     {
         if ($session->isLocked()) {
             throw SessionLocked::make();
@@ -55,7 +57,7 @@ final readonly class ProjectInfoOperations
 
         return match ($tool) {
             'project_info' => $this->read($service, $session->config()),
-            'project_info_update' => $this->update($service, $session->config(), $arguments, $client),
+            'project_info_update' => $this->update($service, $session->config(), $arguments, $client, $byAi),
             default => throw new InvalidArgumentException("Unknown tool {$tool}."),
         };
     }
@@ -91,7 +93,7 @@ final readonly class ProjectInfoOperations
      * @param  array<string, mixed>  $arguments
      * @return array<string, mixed>
      */
-    private function update(ProjectInfoService $service, ContainerConfig $config, array $arguments, string $client): array
+    private function update(ProjectInfoService $service, ContainerConfig $config, array $arguments, string $client, bool $byAi): array
     {
         $before = $service->load();
         [$change, $after] = $this->plan($before, $arguments['values'] ?? null);
@@ -109,13 +111,26 @@ final readonly class ProjectInfoOperations
                 ], array_keys($change)),
                 'confirmation' => $this->confirmations->issue('project_info_update', $client.'|'.$config->id, $change, $base),
                 'expires_in_seconds' => ChangeConfirmations::TTL_SECONDS,
-                'next_step' => 'Nothing has changed yet. Show this preview to the user. Only after they agree, call project_info_update again with the same values plus this `confirmation`.',
+                'next_step' => $byAi
+                    ? 'Nothing has changed yet. Show this preview to the user. Only after they agree, call project_info_update again with the same values plus this `confirmation`: that sends the change to the project viewer, where the user approves it.'
+                    : 'Nothing has changed yet. Show this preview to the user. Only after they agree, call project_info_update again with the same values plus this `confirmation`.',
             ];
         }
 
         throw_unless(is_string($token), InvalidArgumentException::class, "Argument 'confirmation' must be the string from the preview.");
 
         throw_if($this->confirmations->consume($token, 'project_info_update', $client.'|'.$config->id, $change) !== $base, InvalidArgumentException::class, 'The project info changed since the preview. Ask for a new preview.');
+        if ($byAi) {
+            $labels = array_map(fn (string $key): string => $this->fieldOf($before, $key)->label, array_keys($change));
+            $summary = 'Change '.implode(', ', array_map(fn (string $key): string => $this->fieldOf($before, $key)->label.' to '.$this->describe($after->value($this->fieldOf($after, $key))), array_keys($change)));
+            $this->requests->add($config->id, explode('#', $client, 2)[0], (array) $arguments['values'], $base, $summary);
+
+            return [
+                'requested' => true,
+                'changed' => $labels,
+                'next_step' => 'Nothing has changed yet: the user approves this change in the project viewer (Info tab). Tell them so.',
+            ];
+        }
 
         $saved = $service->save($after);
 
@@ -124,6 +139,49 @@ final readonly class ProjectInfoOperations
             'changed' => array_map(fn (string $key): string => $this->fieldOf($before, $key)->label, array_keys($change)),
             'updated_at' => $saved->updatedAt,
         ];
+    }
+
+    /**
+     * The user approves an AI's request in the viewer: saved when the info did not change since the AI's preview.
+     *
+     * @return array<string, mixed>
+     */
+    public function approve(ContainerSession $session, string $id): array
+    {
+        $request = $this->requests->take($session->config()->id, $id) ?? throw new InvalidArgumentException('That request is gone (approved, denied, or the service restarted).');
+        $service = new ProjectInfoService($session, $this->templates);
+        $before = $service->load();
+        throw_if(ChangeConfirmations::hash($before->toStored()) !== $request['base'], InvalidArgumentException::class, 'The project info changed since the AI asked; the request was dropped. The AI can ask again.');
+        [$change, $after] = $this->plan($before, $request['values']);
+        $saved = $service->save($after);
+
+        return ['applied' => true, 'changed' => array_map(fn (string $key): string => $this->fieldOf($before, $key)->label, array_keys($change)), 'updated_at' => $saved->updatedAt];
+    }
+
+    public function deny(ContainerSession $session, string $id): bool
+    {
+        return $this->requests->take($session->config()->id, $id) !== null;
+    }
+
+    /**
+     * @return list<array{id: string, client: string, summary: string}>
+     */
+    public function requests(ContainerSession $session): array
+    {
+        return $this->requests->of($session->config()->id);
+    }
+
+    /**
+     * A value as one short line, for a request's summary.
+     *
+     * @param  string|list<string>|Table  $value
+     */
+    private function describe(string|array|Table $value): string
+    {
+        $shown = $this->shown($value);
+        $text = is_string($shown) ? $shown : (string) json_encode($shown, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return '"'.mb_strimwidth($text, 0, 60, '…').'"';
     }
 
     /**

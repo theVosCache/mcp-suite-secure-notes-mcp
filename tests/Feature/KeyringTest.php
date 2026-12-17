@@ -77,3 +77,16 @@ it('says so when there is no keyring or it is damaged', function () {
     file_put_contents(app(ContainerPaths::class)->keyring(), '{broken');
     expect(fn () => $this->keyring->unlock(UnlockCredentials::typed('whatever1')))->toThrow(KeyringUnavailable::class, 'cannot be read');
 });
+
+it('refuses to unlock or verify a keyring whose public key in keyring.json was swapped', function () {
+    app(CreateKeyring::class)->execute('correct horse');
+    $path = app(ContainerPaths::class)->keyring();
+    $data = json_decode((string) file_get_contents($path), true);
+    $data['keypair']['public'] = base64_encode(app(CryptoService::class)->generateKeypair()['public']);
+    file_put_contents($path, json_encode($data));
+    app()->forgetInstance(Keyring::class);
+    $keyring = app(Keyring::class);
+
+    expect(fn () => $keyring->unlock(UnlockCredentials::typed('correct horse')))->toThrow(KeyringUnavailable::class, 'does not belong to the keyring')
+        ->and(fn () => $keyring->verify(UnlockCredentials::typed('correct horse')))->toThrow(KeyringUnavailable::class, 'does not belong to the keyring');
+});

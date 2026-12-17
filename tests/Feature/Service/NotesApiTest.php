@@ -134,11 +134,42 @@ it('saves project info only after the preview, once, with the same values', func
     expect(fn () => $other->call('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']]))->toThrow(ServiceError::class, 'different change')
         ->and(fn () => $this->ai->call('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']]))->toThrow(ServiceError::class, 'unknown');
 
+    // The AI's confirmation only sends the change to the viewer (security review F7); the user approves it there.
     $preview = $this->ai->call('project_info.update', ['values' => $values]);
-    $saved = $this->ai->call('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']]);
-    expect($saved['applied'])->toBeTrue()
-        ->and(collect($this->ai->call('project_info.get')['fields'])->firstWhere('key', $field['key'])['value'])->toBe('Mattech')
-        ->and(fn () => $this->ai->call('project_info.update', ['values' => [$field['key'] => 'Again'], 'confirmation' => $preview['confirmation']]))->toThrow(ServiceError::class);
+    $requested = $this->ai->call('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']]);
+    $value = fn (): string => (string) (collect($this->ai->call('project_info.get')['fields'])->firstWhere('key', $field['key'])['value'] ?? '');
+    expect($requested)->toMatchArray(['requested' => true])->not->toHaveKey('applied')
+        ->and($value())->toBe('')
+        ->and(fn () => $this->ai->call('project_info.update', ['values' => [$field['key'] => 'Again'], 'confirmation' => $preview['confirmation']]))->toThrow(ServiceError::class)
+        ->and($this->ai->client->error('project_info.approve', ['id' => 'x'])['code'])->toBe('refused');
+
+    $requests = $this->viewer->call('project_info.requests')['requests'];
+    expect($requests)->toHaveCount(1)
+        ->and($requests[0])->toMatchArray(['client' => 'claude-code'])
+        ->and($requests[0]['summary'])->toContain('Mattech');
+    $this->viewer->call('project_info.approve', ['id' => $requests[0]['id']]);
+    expect($value())->toBe('Mattech')
+        ->and($this->viewer->call('project_info.requests')['requests'])->toBe([]);
+});
+
+it('denies an AI\'s project info request, and drops one whose project info changed in between', function (): void {
+    $this->ai->call('session.use', ['code' => $this->unlocker->code]);
+    $field = collect($this->ai->call('project_info.get')['fields'])->firstWhere('type', 'text');
+    $ask = function (string $value) use ($field): void {
+        $preview = $this->ai->call('project_info.update', ['values' => [$field['key'] => $value]]);
+        $this->ai->call('project_info.update', ['values' => [$field['key'] => $value], 'confirmation' => $preview['confirmation']]);
+    };
+
+    $ask('Denied Corp');
+    $id = $this->viewer->call('project_info.requests')['requests'][0]['id'];
+    expect($this->viewer->call('project_info.deny', ['id' => $id]))->toBe(['denied' => true]);
+
+    $ask('Stale Corp');
+    $id = $this->viewer->call('project_info.requests')['requests'][0]['id'];
+    $preview = $this->viewer->call('project_info.update', ['values' => [$field['key'] => 'By hand']]);
+    $this->viewer->call('project_info.update', ['values' => [$field['key'] => 'By hand'], 'confirmation' => $preview['confirmation']]);
+    expect(fn () => $this->viewer->call('project_info.approve', ['id' => $id]))->toThrow(ServiceError::class, 'changed since the AI asked')
+        ->and(collect($this->viewer->call('project_info.get')['fields'])->firstWhere('key', $field['key'])['value'])->toBe('By hand');
 });
 
 it('never puts note text in an event', function (): void {

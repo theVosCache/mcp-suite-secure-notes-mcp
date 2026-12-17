@@ -37,6 +37,8 @@ final readonly class KeyringEditor
         $store = KeyringStore::inMemory(resolve(ContainerPaths::class), null);
         $recovery = (new CreateKeyring($store, resolve(Credentials::class), resolve(Keypairs::class), resolve(CryptoService::class)))->execute($password);
         $this->send($store, null);
+        // Made here a moment ago: its public key is the one that belongs to it.
+        KeyringCheck::report($this->service, $store->get());
 
         return $recovery;
     }
@@ -60,6 +62,8 @@ final readonly class KeyringEditor
         $store = KeyringStore::inMemory(resolve(ContainerPaths::class), KeyringConfig::fromArray($current['keyring']));
         $work(new Keyring($store, resolve(UnlockService::class), resolve(Keypairs::class), resolve(CryptoService::class)), $store);
         $this->send($store, is_string($current['hash']) ? $current['hash'] : null);
+        // Every change needed the current credentials (an unlock that checks the public key).
+        KeyringCheck::report($this->service, $store->get());
     }
 
     private function send(KeyringStore $store, ?string $hash): void

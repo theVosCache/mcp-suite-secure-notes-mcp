@@ -152,6 +152,7 @@ final readonly class ContainerMethods implements Handler
         $config = $this->state->store()->prepare($call->string('name'), $kind);
 
         if ($protection === Protection::Keyring) {
+            $this->state->requireVerifiedKeyring();
             $masterKey = $this->state->crypto->randomKey();
             try {
                 $config = $config->withProtection(Protection::Keyring, resolve(Keyring::class)->seal($masterKey), null, resolve(Keypairs::class)->generate($masterKey));
@@ -291,6 +292,7 @@ final readonly class ContainerMethods implements Handler
         [$newKey, $seal, $encryption] = match ($target) {
             Protection::None => [null, null, null],
             Protection::Keyring => (function (): array {
+                $this->state->requireVerifiedKeyring();
                 $key = $this->state->crypto->randomKey();
 
                 return [$key, resolve(Keyring::class)->seal($key), null];

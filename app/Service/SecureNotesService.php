@@ -38,12 +38,13 @@ final class SecureNotesService extends ServiceDefinition
 
     /** What a container TUI may call. */
     public const array VIEWER = [
-        'container.list', 'container.check', 'keyring.get',
+        'container.list', 'container.check', 'keyring.get', 'keyring.verified',
         'tui.open', 'unlock', 'lock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop',
         'container.records.replace', 'container.protection',
         'notes.index', 'notes.list', 'notes.get', 'notes.create', 'notes.update', 'notes.delete',
         'notes.rows.add', 'notes.row.update', 'notes.rows.delete',
-        'project_info.get', 'project_info.update', 'review.list', 'review.approve', 'review.revert',
+        'project_info.get', 'project_info.update', 'project_info.requests', 'project_info.approve', 'project_info.deny',
+        'review.list', 'review.approve', 'review.revert',
     ];
 
     /** Access approvals: only in the dashboard. */
@@ -114,7 +115,7 @@ final class SecureNotesService extends ServiceDefinition
 
     public function errorCodes(): array
     {
-        return ['locked', 'conflict', 'check', 'no_target', 'code_needed', 'code_invalid', 'code_limited', 'code_ended'];
+        return ['locked', 'conflict', 'check', 'no_target', 'code_needed', 'code_invalid', 'code_limited', 'code_ended', 'keyring_unverified'];
     }
 
     public function status(Service $service): array
@@ -129,12 +130,26 @@ final class SecureNotesService extends ServiceDefinition
 
         return [
             'home' => $this->state->home,
-            'keyring' => $keyring === null ? null : ['policy' => $this->policyOf($keyring)],
+            'keyring' => $keyring === null ? null : ['policy' => $this->policyOf($keyring), 'checked' => $this->keyringChecked()],
             'containers' => $containers,
             'codes' => $this->state->codes->summary(),
             'idle_lock_seconds' => $this->state->idleSeconds,
             'problems' => $this->state->problems,
         ];
+    }
+
+    /**
+     * Whether a client checked the keyring's public key this run (new keyring containers are sealed only then).
+     */
+    private function keyringChecked(): bool
+    {
+        try {
+            $this->state->requireVerifiedKeyring();
+        } catch (Throwable) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
