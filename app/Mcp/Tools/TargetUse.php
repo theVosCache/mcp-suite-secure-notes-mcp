@@ -16,7 +16,7 @@ use RuntimeException;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
 
 #[Name('target_use')]
-#[Description('Pick the project or space this session works on; the notes tools then work on it (for a project also on its linked spaces) and only on it. Ask the user which one when it is not clear. A second call switches. Changes only this session, nothing of the user\'s.')]
+#[Description('Pick the project or space this session works on, with the code its viewer shows at the top right (such as K7M-Q3P): ask the user for it, never guess one. By kind and slug only for a project this session holds an access token for. The notes tools then work on it (for a project also on its linked spaces) and only on it. A second call switches. Changes only this session, nothing of the user\'s.')]
 #[IsReadOnly(false)]
 final class TargetUse extends Tool
 {
@@ -26,16 +26,18 @@ final class TargetUse extends Tool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'kind' => $schema->string()->enum(['project', 'space'])->description('project or space.')->required(),
-            'slug' => $schema->string()->description('Its slug, from targets_list.')->required(),
+            'code' => $schema->string()->description('The code the viewer shows at the top right, as the user gave it (XXX-YYY).'),
+            'kind' => $schema->string()->enum(['project', 'space'])->description('With an access token instead of a code: project.'),
+            'slug' => $schema->string()->description('With an access token instead of a code: the project\'s slug.'),
         ];
     }
 
     public function handle(Request $request, McpSession $session): Response
     {
-        $target = ['kind' => trim((string) $request->get('kind')), 'slug' => trim((string) $request->get('slug'))];
+        $code = trim((string) $request->get('code'));
+        $params = $code !== '' ? ['code' => $code] : ['kind' => trim((string) $request->get('kind')), 'slug' => trim((string) $request->get('slug'))];
         try {
-            $answer = $session->call('session.use', $target);
+            $answer = $session->call('session.use', $params);
         } catch (ServiceError $error) {
             return Response::error($error->getMessage());
         } catch (RuntimeException $exception) {
@@ -43,10 +45,14 @@ final class TargetUse extends Tool
         }
 
         $first = $session->target === null;
-        $session->target = $target;
-        $session->listChanged = $first;
         $picked = $answer['target'];
-        $state = $picked['protection'] === 'none' ? 'it has no password' : ($picked['locked'] ? 'it is locked: ask the user to open and unlock it in its TUI (securenotes '.$target['kind'].' '.$target['slug'].') before you read it' : 'it is unlocked');
+        // The code is not kept: only what was picked and how.
+        $target = ['kind' => (string) $picked['kind'], 'slug' => (string) $picked['slug'], 'via' => (string) ($answer['via'] ?? 'code')];
+        $session->picked($target);
+        $session->listChanged = $first;
+        $state = $target['via'] === 'token'
+            ? (($answer['token_first'] ?? false) === true ? 'through your access token, which comes first while it lasts (the project read-only)' : 'through your access token (the project read-only)')
+            : 'through its viewer\'s code, while that viewer stays unlocked';
         $spaces = $answer['spaces'] === [] ? '' : ' Linked spaces: '.implode(', ', array_map(
             fn (array $space): string => "{$space['slug']} ({$space['mode']}".($space['locked'] ? ', locked' : '').')',
             $answer['spaces'],

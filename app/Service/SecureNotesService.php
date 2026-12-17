@@ -16,13 +16,13 @@ use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
 use Throwable;
 
 /**
- * securenotes's service on the shared service package: the socket in the home, API version 1, the client kinds of
- * service_api_v1.md and the methods each may call. It starts locked with a new run key, locks idle containers, and
+ * securenotes's service on the shared service package: the socket in the home, API version 2, the client kinds of
+ * service_api_v2.md and the methods each may call. It starts locked with a new run key, locks idle containers, and
  * wipes every key before it exits.
  */
 final class SecureNotesService extends ServiceDefinition
 {
-    public const int API = 1;
+    public const int API = 2;
 
     /** What a Unix socket path may hold (macOS: 104 bytes with the end), as the service package checks. */
     public const int MAX_SOCKET_PATH = 100;
@@ -39,7 +39,7 @@ final class SecureNotesService extends ServiceDefinition
     /** What a container TUI may call. */
     public const array VIEWER = [
         'container.list', 'container.check', 'keyring.get',
-        'tui.open', 'unlock', 'lock', 'tui.activity',
+        'tui.open', 'unlock', 'lock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop',
         'container.records.replace', 'container.protection',
         'notes.index', 'notes.list', 'notes.get', 'notes.create', 'notes.update', 'notes.delete',
         'notes.rows.add', 'notes.row.update', 'notes.rows.delete',
@@ -50,7 +50,7 @@ final class SecureNotesService extends ServiceDefinition
     public const array DASHBOARD_ONLY = ['access.list', 'access.approve', 'access.deny', 'access.revoke'];
 
     /** What only a TUI (or an AI session, session.use) does: never the CLI or the dashboard. */
-    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'session.use', 'access.request', 'access.status', 'access.token'];
+    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop', 'session.use', 'access.request', 'access.status', 'access.token'];
 
     public function __construct(private readonly ServiceState $state, private readonly string $version) {}
 
@@ -114,7 +114,7 @@ final class SecureNotesService extends ServiceDefinition
 
     public function errorCodes(): array
     {
-        return ['locked', 'conflict', 'check', 'no_target'];
+        return ['locked', 'conflict', 'check', 'no_target', 'code_needed', 'code_invalid', 'code_limited', 'code_ended'];
     }
 
     public function status(Service $service): array
@@ -131,7 +131,7 @@ final class SecureNotesService extends ServiceDefinition
             'home' => $this->state->home,
             'keyring' => $keyring === null ? null : ['policy' => $this->policyOf($keyring)],
             'containers' => $containers,
-            'held_calls' => $this->state->waitingCount(),
+            'codes' => $this->state->codes->summary(),
             'idle_lock_seconds' => $this->state->idleSeconds,
             'problems' => $this->state->problems,
         ];
@@ -161,7 +161,7 @@ final class SecureNotesService extends ServiceDefinition
     }
 
     /**
-     * Before it exits: every held call is answered `locked`, every master key and the run key are wiped.
+     * Before it exits: every master key, every viewer code and the run key are wiped.
      */
     public function stopping(Service $service): void
     {
@@ -172,6 +172,7 @@ final class SecureNotesService extends ServiceDefinition
     public function disconnected(Connection $connection, Service $service): void
     {
         (new TuiMethods($this->state))->gone($connection, $service);
+        $this->state->codes->forget($connection->id, $service);
         $this->state->forgetAccessOf($connection->id);
     }
 

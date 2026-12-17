@@ -21,7 +21,8 @@ use TheVosCache\McpSuite\Service\Server\ServiceError;
  * it in its own process and hands the master keys over sealed to the run key (unlock). The service holds them for
  * that TUI's connection: they are wiped when the TUI locks or goes away and nobody else holds them, on the idle lock,
  * or when the service ends. A space linked to the project is held by every project TUI that has it open, and by its
- * own TUI.
+ * own TUI. A viewer whose container is open and unlocked has a code (the viewer code rework): an AI session given it
+ * reaches that container until the viewer locks, closes or makes a new code.
  */
 final readonly class TuiMethods implements Handler
 {
@@ -31,7 +32,7 @@ final readonly class TuiMethods implements Handler
 
     public function methods(): array
     {
-        return ['tui.open', 'unlock', 'lock', 'tui.activity'];
+        return ['tui.open', 'unlock', 'lock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop'];
     }
 
     public function handle(Call $call): array
@@ -41,6 +42,9 @@ final readonly class TuiMethods implements Handler
             'unlock' => $this->unlock($call),
             'lock' => $this->lock($call),
             'tui.activity' => $this->activity($call),
+            'tui.code.renew' => $this->renew($call),
+            'tui.ai.list' => ['sessions' => array_map(fn ($binding): array => $binding->describe(), $this->state->codes->bindingsOf($call->connection->id))],
+            'tui.ai.drop' => $this->drop($call),
             default => throw ServiceError::notFound("No method {$call->method}."),
         };
     }
@@ -50,6 +54,7 @@ final readonly class TuiMethods implements Handler
      */
     public function gone(Connection $connection, Service $service): void
     {
+        $this->state->codes->end($connection->id, 'exited', $service);
         $this->state->forgetTui($connection->id);
         $this->state->release($connection->id, $service, 'tui_closed');
     }
@@ -75,6 +80,7 @@ final readonly class TuiMethods implements Handler
         $this->state->addHolder($config, $call->connection->id);
 
         return [
+            ...$this->codeFor($call, $config),
             'run_key' => base64_encode($this->state->runKey()->publicKey()),
             'container' => $this->describe($config),
             'spaces' => array_map(fn (array $linked): array => [
@@ -130,9 +136,8 @@ final readonly class TuiMethods implements Handler
                 $this->state->addHolder($linked['space'], $call->connection->id);
             }
         }
-        $this->state->resumeWaiting();
 
-        return ['unlocked' => $unlocked];
+        return ['unlocked' => $unlocked, ...$this->codeFor($call, $config)];
     }
 
     /**
@@ -141,6 +146,9 @@ final readonly class TuiMethods implements Handler
     private function lock(Call $call): array
     {
         if ($call->connection->kind === 'viewer') {
+            // Its code ends with the lock, also when a shared space stays unlocked for another TUI (decision 6).
+            $this->state->codes->end($call->connection->id, 'locked', $call->service);
+
             return ['locked' => $this->state->release($call->connection->id, $call->service, 'lock')];
         }
         if (isset($call->params['kind']) || isset($call->params['slug'])) {
@@ -161,6 +169,47 @@ final readonly class TuiMethods implements Handler
         $this->state->touchHeldBy($call->connection->id);
 
         return ['ok' => true];
+    }
+
+    /**
+     * A new code for this viewer; the old one and its sessions end (`renewed`). Refused while it is locked.
+     *
+     * @return array<string, mixed>
+     */
+    private function renew(Call $call): array
+    {
+        $config = $this->opened($call);
+        if ($this->state->isLocked($config)) {
+            throw ServiceError::refused('Unlock first: a locked viewer has no code.');
+        }
+
+        return ['code' => $this->state->codes->issue($call->connection->id, ServiceState::keyOf($config->kind->value, $config->slug), $call->service)];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function drop(Call $call): array
+    {
+        $this->opened($call);
+        $this->state->codes->drop($call->connection->id, $call->string('id'), $call->service);
+
+        return ['dropped' => true];
+    }
+
+    /**
+     * The viewer's code, made now when its container is open and unlocked and it has none yet; answered only here,
+     * to its own viewer.
+     *
+     * @return array{code?: string}
+     */
+    private function codeFor(Call $call, ContainerConfig $config): array
+    {
+        if ($this->state->isLocked($config) || $this->state->codes->has($call->connection->id)) {
+            return [];
+        }
+
+        return ['code' => $this->state->codes->issue($call->connection->id, ServiceState::keyOf($config->kind->value, $config->slug), $call->service)];
     }
 
     private function opened(Call $call): ContainerConfig

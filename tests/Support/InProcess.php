@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
+use App\Service\SecureNotesService;
 use App\Service\ServiceState;
 use TheVosCache\McpSuite\Service\Server\ManualTimers;
 use TheVosCache\McpSuite\Service\Server\Service;
@@ -33,7 +34,7 @@ final class InProcess
     {
         $client = new InProcessClient($this->service);
         $caller = new RecordingCaller($client);
-        $caller->call('hello', ['api' => 1, 'client' => $kind, 'name' => $name]);
+        $caller->call('hello', ['api' => SecureNotesService::API, 'client' => $kind, 'name' => $name]);
         $caller->call('subscribe', ['events' => ['*']]);
 
         return $caller;

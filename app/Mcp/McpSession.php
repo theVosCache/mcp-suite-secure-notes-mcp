@@ -21,13 +21,40 @@ use Throwable;
  */
 final class McpSession
 {
-    /** @var array{kind: string, slug: string}|null */
+    /** @var array{kind: string, slug: string, via: string}|null how this session picked (never the code) */
     public ?array $target = null;
 
     public string $client = 'an AI';
 
     /** Set when the session's tool list changed; the server tells the client after its answer. */
     public bool $listChanged = false;
+
+    /** Set when the service restarted under a pick by code: the next notes call says the code ended (`stopped`). */
+    private bool $endedByRestart = false;
+
+    /**
+     * Once after the service restarted under a pick by code: why the session has no pick any more. Null otherwise.
+     */
+    public function takeRestartNotice(): ?string
+    {
+        if (! $this->endedByRestart) {
+            return null;
+        }
+        $this->endedByRestart = false;
+
+        return 'The securenotes service restarted, so the viewer\'s code ended: ask the user to unlock the viewer and give you the new code.';
+    }
+
+    /**
+     * A new pick: what happened to an earlier one no longer needs saying.
+     *
+     * @param  array{kind: string, slug: string, via: string}  $target
+     */
+    public function picked(array $target): void
+    {
+        $this->target = $target;
+        $this->endedByRestart = false;
+    }
 
     private ?ServiceClient $service = null;
 
@@ -92,7 +119,7 @@ final class McpSession
     }
 
     /**
-     * Calls the service as an `mcp` client. A call on a locked container may wait up to the unlock wait.
+     * Calls the service as an `mcp` client. A call on a locked container is answered at once.
      *
      * @param  array<string, mixed>  $params
      * @return array<string, mixed>
@@ -104,8 +131,14 @@ final class McpSession
         if (! $this->service instanceof ServiceClient) {
             $this->service = $this->definition->client(['client' => 'mcp', 'name' => $this->client]);
             $this->service->onReconnect(function (ServiceClient $client): void {
-                if ($this->target !== null) {
-                    $client->call('session.use', $this->target);
+                // A pick by code ended with the old service run (its codes went with it): the next call says so once.
+                // A token pick is sent again.
+                if ($this->target !== null && $this->target['via'] === 'token') {
+                    $client->call('session.use', ['kind' => $this->target['kind'], 'slug' => $this->target['slug']]);
+                } elseif ($this->target !== null) {
+                    $this->target = null;
+                    $this->listChanged = true;
+                    $this->endedByRestart = true;
                 }
             });
         }
@@ -115,7 +148,7 @@ final class McpSession
             if ($this->keys !== [] && $this->tokenUntil <= time()) {
                 $this->forgetKeys();
             }
-            if ($this->keys !== [] && $this->target === ['kind' => 'project', 'slug' => $this->tokenProject]) {
+            if ($this->keys !== [] && $this->target !== null && $this->target['via'] === 'token' && $this->target['kind'] === 'project' && $this->target['slug'] === $this->tokenProject) {
                 $params['access_keys'] = array_map(fn (?string $key): string => base64_encode((string) $key), array_filter($this->keys, is_string(...)));
             }
         }
@@ -123,6 +156,14 @@ final class McpSession
         try {
             return $this->service->call($method, $params, 75.0);
         } catch (ServiceError $error) {
+            if ($error->errorCode === 'no_target' && ($notice = $this->takeRestartNotice()) !== null) {
+                throw new ServiceError('code_ended', $notice, ['reason' => 'stopped']);
+            }
+            if ($error->errorCode === 'code_ended') {
+                // The pick is gone in the service; the notes tools are no longer listed.
+                $this->target = null;
+                $this->listChanged = true;
+            }
             if (isset($params['access_keys']) && $error->errorCode === 'refused' && str_contains($error->getMessage(), 'access token')) {
                 $this->forgetKeys();
             }

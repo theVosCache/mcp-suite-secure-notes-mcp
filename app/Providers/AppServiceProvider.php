@@ -46,7 +46,6 @@ final class AppServiceProvider extends ServiceProvider
                 new CallLog($home->in('log.jsonl')),
                 $this->app->make(CryptoService::class),
                 (int) config('securenotes.idle_lock_seconds'),
-                (int) config('securenotes.unlock_wait_seconds'),
             );
         });
         // One `securenotes mcp` process is one AI session.
