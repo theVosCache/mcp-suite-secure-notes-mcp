@@ -316,8 +316,9 @@ call** (same user, 0600, never logged); only a protection change (a new master k
 15. **Access tokens** hand an AI process the master keys for as long as they last, and send them over the socket with
     each call (section 8a).
 16. **A viewer code is a bearer code**: whoever has it (any same-user process, anyone who reads the AI's chat while
-    the viewer is unlocked) reaches what the viewer has open, until the viewer locks, closes or makes a new code. Wrong
-    guesses are limited, but six characters are short: the limit, not the length, keeps guessing out.
+    the viewer is unlocked) reaches what the viewer has open, until the viewer locks, closes or makes a new code. Six
+    characters are short: the limits on wrong codes throttle guessing (a few attempts a minute); they do not make it
+    impossible.
 
 ## 10. How to check the claims
 

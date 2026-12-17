@@ -10,9 +10,10 @@ versioning.
 ### Changed
 - **An AI reaches an open project or space only with its viewer's code** (breaking for AI use). An unlocked viewer
   shows a code (`XXX-YYY`) at its top right; `target_use` with that code binds the AI session to it. The code ends when
-  the viewer locks (Esc, the idle lock, `securenotes lock`) or closes, when the viewer makes a new code or drops the
-  session, and when the service restarts; the AI is told why. A pick by kind and slug works only with a valid access
-  token, which comes first while it lasts.
+  the viewer locks (Esc, the idle lock, `securenotes lock`) or closes, when the viewer makes a new code, and when the
+  service restarts; the AI is told why. Dropping one session ends only that session's access: the code stays valid for
+  the others and for new ones. A pick by kind and slug works only for a project with a valid access token, which comes
+  first while it lasts.
 - Service API version 2 (`tui.code.renew`, `tui.ai.list`, `tui.ai.drop`, `code` on `session.use`, the `code_*`
   errors, `ai.bound`/`ai.unbound`/`code.limited` events). Every part is replaced at once by `self-update`.
 - A token call on a project its viewer holds reads it read-only, as the token's rights say.

@@ -32,10 +32,8 @@ securenotes project acme          # unlock a project and work in its notes; quit
 An unlocked viewer shows a code at its top right, such as `AI K7M-Q3P · 0`. Give that code to an AI to let it reach
 that project (and its linked spaces) or space; the code ends when the viewer locks or closes, and the AI then asks for
 the new one. In the viewer's Overview tab you see which AI sessions use it, drop one (`d`) or make a new code (`c`);
-`h` hides the code on a shared screen. For access without a viewer, approve an AI's access request in the dashboard.
-
-```bash
-```
+`h` hides the code on a shared screen. Dropping a session cuts off only that one; the code keeps working for the
+others. For access to a project without its viewer, approve an AI's access request in the dashboard.
 
 ## Use it from Claude Code
 
@@ -55,5 +53,6 @@ mcp-gateway server:add securenotes --stdio=securenotes --arg=mcp
 Through the gateway its tool cache shows the three pick tools (`targets_list`, `target_use`, `securenotes_info`); the
 notes tools are listed once a session picks a project or space.
 
-An AI reaches a project or space only with the code its unlocked viewer shows, or with an access token you approved in
-the dashboard.
+An AI reaches a project or space only with the code its unlocked viewer shows. With an access token you approved in the
+dashboard it reaches one project without its viewer (read-only), and that project's linked spaces by their link's
+mode.
