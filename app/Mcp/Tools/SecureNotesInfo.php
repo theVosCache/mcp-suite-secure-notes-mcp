@@ -26,7 +26,11 @@ final class SecureNotesInfo extends Tool
 
     public function handle(Request $request, McpSession $session): Response
     {
-        $picked = $session->target === null ? 'none (call target_use)' : "{$session->target['kind']} {$session->target['slug']}";
+        $picked = match (true) {
+            $session->target === null => 'none (call target_use)',
+            $session->target['via'] === 'token' => "{$session->target['kind']} {$session->target['slug']}, through your access token",
+            default => "{$session->target['kind']} {$session->target['slug']}, through its viewer's code (while that viewer stays unlocked)",
+        };
         try {
             $status = $session->call('status');
         } catch (RuntimeException $exception) {

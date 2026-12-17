@@ -16,7 +16,7 @@ use RuntimeException;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
 
 #[Name('access_request')]
-#[Description('Only call this when the user asked you to request access. Never on your own, also not when a project is locked. Asks the user for an access token to one project for a while, so you can read it (and write in its write-linked spaces) without its TUI open. Answers with a code: tell the user to approve that code in the dashboard (`securenotes dashboard`, Access tab). Pick the project with target_use to use the token.')]
+#[Description('Only call this when the user asked you to request access. Never on your own, also not when a project is locked. Asks the user for an access token to one project for a while, so you can read it (and write in its write-linked spaces) without its viewer open. Answers with a code: tell the user to approve that code in the dashboard (`securenotes dashboard`, Access tab). Pick the project with target_use by kind and slug to use the token.')]
 #[IsReadOnly(false)]
 final class AccessRequest extends Tool
 {

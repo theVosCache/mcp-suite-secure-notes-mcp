@@ -8,15 +8,19 @@ description: Read and write the user's encrypted notes with SecureNotesMcp (the 
 The user's notes are encrypted at rest. **Projects** hold what is specific to one customer or project; **spaces** hold
 shared knowledge that projects link to, read-only or writable. One space can be linked to several projects.
 
-## Pick first
-- `targets_list`: the projects and spaces, how each is protected, whether it is unlocked and whether its TUI is open.
-- `target_use` with `kind` and `slug`. Ask the user which one when it is not clear. The notes tools are listed after
-  it; a second call switches.
+## Pick first, with the viewer's code
+- The user opens a project or space in its viewer (`securenotes project <name>`, `securenotes space <name>`) and
+  unlocks it; the viewer then shows a code at its top right, such as `K7M-Q3P`.
+- `target_use` with `code`: ask the user for the code, and never guess one. The notes tools are listed after it; a
+  second call switches.
+- `targets_list`: the projects and spaces, how each is protected, whether its viewer is open and unlocked
+  (`viewer_unlocked`) and whether you hold an access token for it (`token`).
 
-## Locked
-A locked project or space is reached only while the user has it open and unlocked in its TUI
-(`securenotes project <name>`, `securenotes space <name>`). When a tool says it is locked, ask the user to open and
-unlock it; a call waits up to a minute for that. Never ask for a password, recovery key or security key.
+## When the code ends
+The code ends when the viewer locks (Esc, the idle lock, `securenotes lock`) or closes, when the user makes a new code
+or drops your session, and when the securenotes service restarts. The next call says why: ask the user for the new
+code (and to unlock or open the viewer when that is the reason). A locked viewer shows no code, and nothing waits for
+an unlock. Never ask for a password, recovery key or security key.
 
 ## Notes
 - `notes_index` first: every note with id, path and summary, and for a project every linked space (with `mode`, read
@@ -28,7 +32,7 @@ unlock it; a call waits up to a minute for that. Never ask for a password, recov
 - `notes_delete`: only a note the user asked to delete. Through a project it only asks; the user approves.
 
 ## Review
-What you write through a project stays **unreviewed** until the user approves it in the project's TUI. `notes_index`
+What you write through a project stays **unreviewed** until the user approves it in the project's viewer. `notes_index`
 marks those notes (`unreviewed`, `written_by`): confirm with the user before relying on one. Writing straight on a
 space (target_use with a space) has no review.
 
@@ -43,11 +47,12 @@ note is refused and not stored. Say where a secret is kept instead.
 
 ## Access tokens
 - `access_request` (project, `duration` such as 8h or 1d, reason): **only when the user tells you to**. Tell the user
-  the code it returns; they approve it in the dashboard's Access tab. Then pick the project with `target_use`: you read
-  it and its linked spaces without its TUI, and write only in write-linked spaces (unreviewed). The project's own notes
-  and info stay read-only with a token.
+  the code it returns; they approve it in the dashboard's Access tab. Then pick the project with `target_use` by `kind`
+  and `slug`: you read it and its linked spaces without its viewer, and write only in write-linked spaces
+  (unreviewed). The project's own notes and info stay read-only with a token, and while it lasts the token comes
+  first, also when the user gives you the viewer's code.
 - `access_status`: a request waiting for approval, and the project you hold access to and until when.
-- Never request a token on your own, also not when a project is locked: ask the user to open it instead.
+- Never request a token on your own, also not when a project is locked: ask the user to unlock its viewer instead.
 
 ## Other
 - `securenotes_info`: the version, the data folder and this session's pick.
