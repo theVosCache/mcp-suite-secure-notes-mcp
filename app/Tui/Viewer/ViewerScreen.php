@@ -22,6 +22,7 @@ final class ViewerScreen
             $data->message,
             $timing,
             new ContainerGate($data),
+            rightTitle: $data->codeTitle(...),
         );
     }
 }

@@ -290,3 +290,16 @@ it('never issues a code twice in a service run, also not one that ended', functi
     expect([$first, $second, $third])->toBe(['AAA-AAA', 'BBB-BBB', 'CCC-CCC'])
         ->and($sequence)->toBe([]);
 });
+
+it('gives codes and sessions ids that do not repeat in a new service run', function (): void {
+    $runs = [];
+    foreach ([1, 2] as $run) {
+        $codes = new ViewerCodes(fn (): int => 1_800_000_000, fn (): string => 'AAA-AAA');
+        $codes->issue(1, 'project:acme', $this->svc->service);
+        $binding = $codes->bind(7, 'claude-code', 'AAA-AAA', $this->svc->service);
+        $runs[$run] = [$codes->idOf(1), $binding->id];
+    }
+
+    expect($runs[1][0])->not->toBe($runs[2][0])
+        ->and($runs[1][1])->not->toBe($runs[2][1]);
+});

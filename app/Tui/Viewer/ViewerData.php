@@ -14,7 +14,8 @@ use Throwable;
 
 /**
  * What a container TUI shows: the container it opened (tui.open, one own TUI per container), and once unlocked its
- * notes index, its review and its project info, all through the service. Its backend's connection is what holds the
+ * notes index, its review, its project info, its code for an AI and the AI sessions that use it, all through the
+ * service. Its backend's connection is what holds the
  * container's key in the service: when the TUI quits, the service locks the container (unless another TUI holds a
  * shared space).
  */
@@ -34,8 +35,11 @@ final class ViewerData extends ScreenData
     /** @var array<string, mixed> project_info.get */
     public array $info = [];
 
-    /** @var list<string> AI calls that waited for an unlock, newest first */
-    public array $held = [];
+    /** @var list<array{id: string, client: string, since: string, last_call: string}> the AI sessions that use this viewer's code (tui.ai.list) */
+    public array $sessions = [];
+
+    /** Whether the code is hidden in the header (for a shared screen). */
+    public bool $codeHidden = false;
 
     private float $lastActivity = 0.0;
 
@@ -82,6 +86,45 @@ final class ViewerData extends ScreenData
         return $this->opened['spaces'] ?? [];
     }
 
+    /**
+     * The header's right title: the code and how many AI sessions use it; nothing while there is no code.
+     */
+    public function codeTitle(): string
+    {
+        $code = $this->unlocker->code;
+        if ($code === null || $this->isLocked() && $this->isEncrypted()) {
+            return '';
+        }
+
+        return 'AI '.($this->codeHidden ? '•••' : $code).' · '.count($this->sessions);
+    }
+
+    public function toggleCode(): void
+    {
+        $this->codeHidden = ! $this->codeHidden;
+        $this->message->set($this->codeHidden ? 'The code is hidden; press h to show it.' : 'The code is shown.');
+    }
+
+    /**
+     * A new code: the AI sessions that used the old one lose their access.
+     */
+    public function renewCode(): void
+    {
+        try {
+            $this->unlocker->renewCode();
+            $this->sessions = [];
+            $this->message->set('A new code: give it to an AI to let it in.');
+        } catch (Throwable $exception) {
+            $this->message->set($exception->getMessage(), true);
+        }
+        $this->dirty = true;
+    }
+
+    public function dropSession(string $id): void
+    {
+        $this->act('tui.ai.drop', ['id' => $id], 'That AI session was dropped: it no longer reaches this container.');
+    }
+
     public function activity(): void
     {
         if (microtime(true) - $this->lastActivity < 30.0 || $this->isLocked()) {
@@ -105,14 +148,27 @@ final class ViewerData extends ScreenData
                 $this->index = [];
                 $this->review = [];
                 $this->info = [];
+                $this->sessions = [];
+                // A new service run knows nothing of the old code.
+                $this->unlocker->forgetCode();
                 $this->message->set('The connection to the service was lost; opening it again.', true);
             }
-            if ($event['event'] === 'call.held') {
-                $data = $event['data'];
-                $line = "{$data['client']} waits on {$data['kind']} {$data['slug']} ({$data['method']}): unlock it to let it in.";
-                array_unshift($this->held, date('H:i').' '.$line);
-                $this->held = array_slice($this->held, 0, 20);
-                $this->message->set($line);
+            $data = (array) ($event['data'] ?? []);
+            $ours = ($data['kind'] ?? null) === $this->kind && ($data['slug'] ?? null) === $this->slug;
+            if ($ours && $event['event'] === 'ai.bound') {
+                $this->message->set("{$data['client']} uses this viewer's code now.");
+            }
+            if ($ours && $event['event'] === 'ai.unbound' && in_array($data['reason'] ?? '', ['closed', 'dropped'], true)) {
+                $this->message->set("{$data['client']} no longer uses this viewer's code.");
+            }
+            if ($ours && $event['event'] === 'code.ended' && is_string($data['code_id'] ?? null)) {
+                // Ended elsewhere (the idle lock, securenotes lock, also without a password): it is gone until the
+                // viewer unlocks again or asks for a new one (c). An older code that ended changes nothing.
+                $this->unlocker->forgetCode($data['code_id']);
+            }
+            if ($event['event'] === 'code.limited') {
+                $line = 'Many wrong codes were tried: codes are refused for a minute. Make a new code if you think yours leaked.';
+                $this->message->set($line, true);
                 $this->notifier->notify($line);
             }
         }
@@ -126,9 +182,11 @@ final class ViewerData extends ScreenData
             $this->index = [];
             $this->review = [];
             $this->info = [];
+            $this->sessions = [];
 
             return;
         }
+        $this->sessions = $this->backend->call('tui.ai.list')['sessions'];
         $this->index = $this->backend->call('notes.index');
         if ($this->isProject()) {
             $this->review = $this->backend->call('review.list')['notes'];

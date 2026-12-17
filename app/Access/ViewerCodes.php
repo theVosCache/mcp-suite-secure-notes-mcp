@@ -46,8 +46,6 @@ final class ViewerCodes
 
     private int $serviceLimitedUntil = 0;
 
-    private int $next = 0;
-
     /** @var array<string, true> the hashes of every code issued in this run: a code is never issued twice */
     private array $issued = [];
 
@@ -76,7 +74,7 @@ final class ViewerCodes
             $hash = $this->hash($code);
         } while (isset($this->issued[$hash]));
         $this->issued[$hash] = true;
-        $this->codes[$viewer] = new ViewerCode('vc-'.(++$this->next), $viewer, $target, $hash, ($this->now)());
+        $this->codes[$viewer] = new ViewerCode($this->newId('vc'), $viewer, $target, $hash, ($this->now)());
 
         return $code;
     }
@@ -84,6 +82,14 @@ final class ViewerCodes
     public function has(int $viewer): bool
     {
         return isset($this->codes[$viewer]);
+    }
+
+    /**
+     * The id of a viewer's live code (never the code): events name it, so a viewer knows which code ended.
+     */
+    public function idOf(int $viewer): ?string
+    {
+        return $this->codes[$viewer]->id ?? null;
     }
 
     /**
@@ -101,6 +107,8 @@ final class ViewerCodes
                 $this->unbind($connection, $reason, $service);
             }
         }
+        // The viewer is told apart from any key or session: a plain container has neither (never the code itself).
+        $service->emit('code.ended', [...$this->where($code->target), 'code_id' => $code->id, 'reason' => $reason]);
     }
 
     /**
@@ -140,7 +148,7 @@ final class ViewerCodes
         }
         unset($this->wrong[$connection], $this->ended[$connection]);
         $this->unbind($connection, null, $service);
-        $binding = new CodeBinding('ai-'.(++$this->next), $connection, $client, $code->id, $code->viewer, $code->target, $now, $now);
+        $binding = new CodeBinding($this->newId('ai'), $connection, $client, $code->id, $code->viewer, $code->target, $now, $now);
         $this->bindings[$connection] = $binding;
         $service->emit('ai.bound', [...$this->where($code->target), 'binding' => $binding->id, 'client' => $client]);
 
@@ -282,6 +290,15 @@ final class ViewerCodes
         }
 
         return $found;
+    }
+
+    /**
+     * An id that is unique across service runs too (a counter would start again after a restart, and a viewer that
+     * remembered an old id could then name a new session or code).
+     */
+    private function newId(string $prefix): string
+    {
+        return $prefix.'-'.bin2hex(random_bytes(8));
     }
 
     private function hash(string $code): string
