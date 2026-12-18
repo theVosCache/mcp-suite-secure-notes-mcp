@@ -6,6 +6,10 @@ versioning.
 ## [Unreleased]
 
 ### Changed
+- The code is grouped under `app/SecureNotes` (Crypto, Containers, Notes, Server, Mcp, Tui, Client, Lifecycle, …), and
+  the tests mirror it; Laravel Zero's own folders stay. No change in behaviour.
+- The service package is 0.1.3 (its launchd agent runs PHP in front of a PHAR). securenotes installs no agent, so
+  nothing changes for it.
 - An AI's confirmed `project_info_update` is now a request: the user approves or denies it in the project viewer's
   Project info tab, and it is saved only if the info did not change since (security review F7).
 - A new keyring container, or a protection change to the keyring, is sealed only to a keyring public key a client

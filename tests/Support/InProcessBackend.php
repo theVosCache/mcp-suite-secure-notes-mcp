@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use App\Tui\Backend;
+use App\SecureNotes\Tui\Backend;
 
 /**
  * A screen's backend on an in-process service: calls go through a RecordingCaller (so a test can read every line),

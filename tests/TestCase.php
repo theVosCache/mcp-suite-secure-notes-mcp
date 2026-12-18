@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests;
 
-use App\Unlock\Fido2\Fido2Runner;
+use App\SecureNotes\Crypto\Unlock\Fido2\Fido2Runner;
 use Illuminate\Support\Facades\Http;
 use LaravelZero\Framework\Testing\TestCase as BaseTestCase;
 use Tests\Support\FakeFido2Runner;

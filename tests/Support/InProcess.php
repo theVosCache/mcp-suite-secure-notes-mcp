@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use App\Service\SecureNotesService;
-use App\Service\ServiceState;
+use App\SecureNotes\Server\SecureNotesService;
+use App\SecureNotes\Server\ServiceState;
 use TheVosCache\McpSuite\Service\Server\ManualTimers;
 use TheVosCache\McpSuite\Service\Server\Service;
 use TheVosCache\McpSuite\Service\Server\ServiceDefinition;

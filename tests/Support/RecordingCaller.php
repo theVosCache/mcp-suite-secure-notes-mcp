@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use App\Client\Caller;
+use App\SecureNotes\Client\Caller;
 use RuntimeException;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
 use TheVosCache\McpSuite\Service\Testing\InProcessClient;

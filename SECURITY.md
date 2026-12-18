@@ -15,8 +15,8 @@ Built: phases 1 to 8 of the build plan (the crypto, the service, containers, lin
 project info in the service, the MCP server, the dashboard, the container viewers, access tokens and the release),
 and the viewer code rework (0.2.0: an AI reaches an open viewer only with its code).
 
-Code to read alongside this page: `app/Crypto/CryptoService.php`, `app/Vault/*`, `app/Keyring/*`,
-`app/Containers/*`, `app/Unlock/*`, `app/Handover/*`, `app/Service/*`, `app/Client/*`.
+Code to read alongside this page (all under `app/SecureNotes/`): `Crypto/CryptoService.php`, `Crypto/Vault/*`,
+`Crypto/Keyring/*`, `Crypto/Unlock/*`, `Crypto/Handover/*`, `Containers/*`, `Server/*`, `Client/*`.
 
 ## 1. What is protected, and against whom
 
@@ -166,7 +166,7 @@ they are and when they changed, and which AI client used which container when.
 socket in the home, umask 0077). The MCP servers, the CLI, the dashboard and the container TUIs are its clients over
 the socket; none of them reads or writes the vaults or configs. The service starts with **everything locked**.
 
-**Unlocking is a sealed handover** (decision 4, `app/Handover`, `app/Client/Unlocker.php`):
+**Unlocking is a sealed handover** (decision 4, `app/SecureNotes/Crypto/Handover`, `app/SecureNotes/Client/Unlocker.php`):
 1. At start the service makes an X25519 key pair for this run (`RunKey`). The secret half stays in its memory only,
    is never serialized, and is wiped when the service ends. A seal made for an earlier run opens nothing.
 2. A container TUI asks the service for the container (`tui.open`; only one own TUI per container, decision 6) and
@@ -191,7 +191,7 @@ sealing with exactly that checked key (`keyring_unverified` otherwise; the CLI t
 authenticated (section 9).
 
 **Keyring changes** (create, password, security keys) run the same way: the client works on a copy of `keyring.json`
-in memory (`KeyringStore::inMemory`, `app/Client/KeyringEditor.php`), with the credentials staying in its process, and
+in memory (`KeyringStore::inMemory`, `app/SecureNotes/Client/KeyringEditor.php`), with the credentials staying in its process, and
 sends the new keyring (wrapped keys only) with the hash of the one it replaces (`keyring.replace`; refused when the
 keyring changed in between, or when the id differs). A container with its own password is made, and its records
 changed, the same way (`OwnRecords`, `container.records.replace`). A protection change to `own` sends the new master
@@ -270,7 +270,7 @@ service call, it never reads a file in the home, holds no key, and writes nothin
 only the client name (as the client reported it) and how the session picked (kind, slug, by code or by token); it
 does not keep the code.
 
-**Client kinds** decide what each client may call (`app/Service/SecureNotesService.php`): an `mcp` client (an AI) can
+**Client kinds** decide what each client may call (`app/SecureNotes/Server/SecureNotesService.php`): an `mcp` client (an AI) can
 never call the keyring, container changes, `unlock` or `lock`; only a TUI (`viewer`) can open and unlock; the CLI and
 the dashboard manage. They keep honest clients apart: any same-user process can claim any kind, and the CLI's own
 commands (such as `link`) ask for no password. The client name is what the client reported; it is logged, never
@@ -389,4 +389,5 @@ call** (same user, 0600, never logged); only a protection change (a new master k
   `KeyringTest` covers a swapped keyring public key, `Service/NotesApiTest` the project info requests, and
   `Service/AccessTest` covers 8a.
 - Look at an encrypted vault file: it starts with `SNV1` and contains no readable text.
-- Read `app/Crypto/CryptoService.php` (all primitive calls) and `app/Handover/SealedHandover.php`.
+- Read `app/SecureNotes/Crypto/CryptoService.php` (all primitive calls) and
+  `app/SecureNotes/Crypto/Handover/SealedHandover.php`.

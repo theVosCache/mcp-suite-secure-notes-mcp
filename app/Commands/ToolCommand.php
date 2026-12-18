@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\Commands;
 
-use App\Client\Caller;
-use App\Client\ServiceCaller;
+use App\SecureNotes\Client\Caller;
+use App\SecureNotes\Client\ServiceCaller;
 use Illuminate\Console\Command;
 use RuntimeException;
 use TheVosCache\McpSuite\Service\Client\ServiceClient;
