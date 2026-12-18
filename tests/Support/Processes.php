@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use App\Service\SecureNotesService;
+use App\SecureNotes\Server\SecureNotesService;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 use TheVosCache\McpSuite\Service\Client\ServiceClient;

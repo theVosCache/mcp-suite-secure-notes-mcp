@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Support;
 
-use App\Exceptions\HardwareKeyUnavailable;
-use App\Unlock\Fido2\Fido2Runner;
+use App\SecureNotes\Crypto\Unlock\Fido2\Fido2Runner;
+use App\SecureNotes\Exceptions\HardwareKeyUnavailable;
 
 /**
  * Behaves like a security key: the same credential and salt always give the same secret, other

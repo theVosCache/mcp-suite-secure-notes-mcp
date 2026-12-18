@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Commands;
 
-use App\Client\KeyringEditor;
+use App\SecureNotes\Client\KeyringEditor;
 use InvalidArgumentException;
 use RuntimeException;
 use TheVosCache\McpSuite\Service\Server\ServiceError;

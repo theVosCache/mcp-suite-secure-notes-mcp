@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace App\Commands;
 
-use App\Client\KeyringEditor;
-use App\Exceptions\HardwareKeyUnavailable;
-use App\Exceptions\InvalidCredentials;
-use App\Exceptions\KeyringUnavailable;
-use App\Unlock\UnlockCredentials;
+use App\SecureNotes\Client\KeyringEditor;
+use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
+use App\SecureNotes\Exceptions\HardwareKeyUnavailable;
+use App\SecureNotes\Exceptions\InvalidCredentials;
+use App\SecureNotes\Exceptions\KeyringUnavailable;
 use InvalidArgumentException;
 use RuntimeException;
 use TheVosCache\McpSuite\Service\Server\ServiceError;

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Console\Kernel;
-use App\SecureNotes;
+use App\SecureNotes\SecureNotes;
 use Illuminate\Contracts\Console\Kernel as KernelContract;
 use LaravelZero\Framework\Application;
 use TheVosCache\McpSuite\Common\Home\PharEnvironment;

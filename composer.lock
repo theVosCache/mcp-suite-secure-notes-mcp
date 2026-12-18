@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "e889f4f17dd63b168026f31e4736f0ea",
+    "content-hash": "790f8f791bb0ac86fe6b1f6d76b93177",
     "packages": [
         {
             "name": "brick/math",
@@ -7920,7 +7920,7 @@
             "version": "0.2.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/theVosCache/mcp-suite-package-common.git",
+                "url": "git@github.com:theVosCache/mcp-suite-package-common.git",
                 "reference": "fdef66e252392ed117963ed93d9cdb8297d9e670"
             },
             "dist": {
@@ -7972,16 +7972,16 @@
         },
         {
             "name": "thevoscache/mcp-suite-service",
-            "version": "0.1.2",
+            "version": "0.1.3",
             "source": {
                 "type": "git",
-                "url": "https://github.com/theVosCache/mcp-suite-package-service.git",
-                "reference": "d2cb197c2d2762953774b49e0ae66f620bfa285b"
+                "url": "git@github.com:theVosCache/mcp-suite-package-service.git",
+                "reference": "44e9451c151f21ea95a42cc7632d1843637a8746"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-service/zipball/d2cb197c2d2762953774b49e0ae66f620bfa285b",
-                "reference": "d2cb197c2d2762953774b49e0ae66f620bfa285b",
+                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-service/zipball/44e9451c151f21ea95a42cc7632d1843637a8746",
+                "reference": "44e9451c151f21ea95a42cc7632d1843637a8746",
                 "shasum": ""
             },
             "require": {
@@ -8019,18 +8019,14 @@
                 "proprietary"
             ],
             "description": "The base backend service of an mcp-suite tool: one process per user that owns the data, a Unix socket, and the API standard every client of the tool uses.",
-            "support": {
-                "source": "https://github.com/theVosCache/mcp-suite-package-service/tree/0.1.2",
-                "issues": "https://github.com/theVosCache/mcp-suite-package-service/issues"
-            },
-            "time": "2026-12-16T19:40:18+00:00"
+            "time": "2026-12-18T23:02:03+00:00"
         },
         {
             "name": "thevoscache/mcp-suite-tui",
             "version": "0.3.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/theVosCache/mcp-suite-package-tui.git",
+                "url": "git@github.com:theVosCache/mcp-suite-package-tui.git",
                 "reference": "f6e48cd2db9f8ad9caa8f26d20b60d76bcbb6c82"
             },
             "dist": {

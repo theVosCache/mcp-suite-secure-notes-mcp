@@ -28,6 +28,32 @@ suite's rules are in `../../docs/code_standards.md` and `../../docs/design_choic
 - `php securenotes build` builds the PHAR; commit `builds/.build-number`.
 - A checkout's `php securenotes setup` writes the checkout's own `.env`; tests run setup in-process.
 
+## Layout
+Laravel Zero's own folders stay where they are: `app/Commands` (every command), `app/Console`, `app/Providers`. The
+tool's code is under `app/SecureNotes` (user, 2026-12-18; the suite's layout in `../../docs/code_standards.md`); the
+tests mirror it (`tests/Feature/SecureNotes`; the command tests, `tests/Support` and the strict-types test stay).
+```
+app/SecureNotes/
+  SecureNotes.php  who the tool is (`Tool`), for the packages
+  Server/       the background service (`serve`): state, API methods (`Methods/`), viewer codes and access tokens
+                (`Access/`), the call log and service log (`Logs/`)
+  Mcp/          the MCP server (`securenotes mcp`): the session, the tool list, the tools (`Tools/`)
+  Tui/          the dashboard (`Dashboard/`), the project and space viewers (`Viewer/`), opening a viewer from the
+                dashboard (`Launch/`), shared screen data and backend
+  Client/       the client half of unlocking and keyring changes (the password stays in the client's process)
+  Crypto/       CryptoService (all libsodium calls), vaults (`Vault/`), the keyring (`Keyring/`), unlock records and
+                FIDO2 (`Unlock/`), the sealed handover (`Handover/`)
+  Containers/   projects and spaces: store, sessions, keys, keypairs
+  Actions/      what changes containers, the keyring and hardware keys
+  Notes/        notes and tables, review, checks
+  Projects/     project info and AI requests to change it
+  Templates/    project templates
+  Lifecycle/    hooks into the common package: setup and after-update
+  Data/ Enums/ Exceptions/ Support/   shared types and helpers
+```
+Open (user): where the `laravel/mcp` classes go (`app/Mcp/Servers` or `app/SecureNotes/Mcp/`); they are in
+`app/SecureNotes/Mcp/` until that is decided.
+
 ## Conventions
 - PHP 8.3 to 8.5: `config.platform.php` is 8.3.0; no 8.4-only language features. `declare(strict_types=1)` in every
   file (a test checks it). Classes are `final` unless they are meant to be extended.

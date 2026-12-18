@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Commands;
 
-use App\Tui\ApiBackend;
-use App\Tui\Dashboard\DashboardData;
-use App\Tui\Dashboard\DashboardScreen;
-use App\Tui\Launch\Launcher;
+use App\SecureNotes\Tui\ApiBackend;
+use App\SecureNotes\Tui\Dashboard\DashboardData;
+use App\SecureNotes\Tui\Dashboard\DashboardScreen;
+use App\SecureNotes\Tui\Launch\Launcher;
 use Closure;
 use Illuminate\Console\Command;
 use TheVosCache\McpSuite\Common\Home\HomeFolder;

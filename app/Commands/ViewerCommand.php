@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Commands;
 
-use App\Tui\ApiBackend;
-use App\Tui\Viewer\ViewerData;
-use App\Tui\Viewer\ViewerScreen;
+use App\SecureNotes\Tui\ApiBackend;
+use App\SecureNotes\Tui\Viewer\ViewerData;
+use App\SecureNotes\Tui\Viewer\ViewerScreen;
 use Illuminate\Console\Command;
 use RuntimeException;
 use TheVosCache\McpSuite\Common\Home\HomeFolder;

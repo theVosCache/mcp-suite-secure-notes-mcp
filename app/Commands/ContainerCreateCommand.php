@@ -4,19 +4,19 @@ declare(strict_types=1);
 
 namespace App\Commands;
 
-use App\Client\KeyringCheck;
-use App\Client\OwnRecords;
-use App\Containers\ContainerPaths;
-use App\Containers\Keypairs;
-use App\Crypto\CryptoService;
-use App\Data\KeyringConfig;
-use App\Exceptions\HardwareKeyUnavailable;
-use App\Exceptions\InvalidCredentials;
-use App\Exceptions\KeyringUnavailable;
-use App\Keyring\Keyring;
-use App\Keyring\KeyringStore;
-use App\Unlock\UnlockCredentials;
-use App\Unlock\UnlockService;
+use App\SecureNotes\Client\KeyringCheck;
+use App\SecureNotes\Client\OwnRecords;
+use App\SecureNotes\Containers\ContainerPaths;
+use App\SecureNotes\Containers\Keypairs;
+use App\SecureNotes\Crypto\CryptoService;
+use App\SecureNotes\Crypto\Keyring\Keyring;
+use App\SecureNotes\Crypto\Keyring\KeyringStore;
+use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
+use App\SecureNotes\Crypto\Unlock\UnlockService;
+use App\SecureNotes\Data\KeyringConfig;
+use App\SecureNotes\Exceptions\HardwareKeyUnavailable;
+use App\SecureNotes\Exceptions\InvalidCredentials;
+use App\SecureNotes\Exceptions\KeyringUnavailable;
 use InvalidArgumentException;
 
 /**
