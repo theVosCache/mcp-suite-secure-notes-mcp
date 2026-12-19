@@ -56,7 +56,7 @@ return [
     ],
 
     // The common package's self-update replaces Laravel Zero's own. No launchd agent: the first command or MCP call
-    // starts the service and it keeps running (docs/plan/secure_notes.md in the workspace).
+    // starts the service and it keeps running (docs/secure-notes/plan/secure_notes.md in the workspace).
     'remove' => [
         SelfUpdateCommand::class,
         ServiceInstallCommand::class,

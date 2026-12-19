@@ -5,7 +5,7 @@ SecureNotesMcp (`securenotes`, `thevoscache/mcp-suite-secure-notes-mcp`): encryp
 keyring, vaults per container, links between projects and spaces), with an MCP server, a dashboard, a TUI per project
 or space and a CLI on one service. The notes side of mdvrc-v2 (`~/project/mdv/mdvrc-v2`, read-only reference) as a
 tool of its own. A sub-project of the mcp-suite workspace (`../../`, `theVosCache/mcp-suite-workspace`). Read its
-design `../../docs/plan/secure_notes.md` (the user's decisions) and its build plan `../../docs/build_plan/secure_notes/`
+design `../../docs/secure-notes/plan/secure_notes.md` (the user's decisions) and its build plan `../../docs/secure-notes/build_plan/secure_notes/`
 (phases, start requirements, validation points; the service API in `service_api_v1.md`) before working here. The
 suite's rules are in `../../docs/code_standards.md` and `../../docs/design_choices.md`.
 

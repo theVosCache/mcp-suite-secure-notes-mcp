@@ -8,8 +8,8 @@ process per container (section 8).
 
 Status: **designed and implemented by one developer with an AI assistant. It has not been reviewed by an independent
 security expert.** A **design-only review by a fresh Claude subagent** (no context from the build) was done on 0.2.0 on
-2026-12-17 (decision 17 of `docs/plan/secure_notes.md`; the report is in the workspace,
-`docs/build_plan/secure_notes/security_review/2026-12-17-design-review.md`). By the user's choice F3, F5 and F7 were
+2026-12-17 (decision 17 of `docs/secure-notes/plan/secure_notes.md`; the report is in the workspace,
+`docs/secure-notes/build_plan/secure_notes/security_review/2026-12-17-design-review.md`). By the user's choice F3, F5 and F7 were
 fixed and the other findings are listed in section 9.
 Built: phases 1 to 8 of the build plan (the crypto, the service, containers, links, unlocking, the notes, review and
 project info in the service, the MCP server, the dashboard, the container viewers, access tokens and the release),
@@ -209,7 +209,7 @@ on its idle lock. A space unlocked through one project is used by another projec
 password again**, for as long as it stays unlocked; each project still reaches it only with its own link's mode, and
 only while linked.
 
-**Viewer codes** (the viewer code rework, `docs/plan/secure_notes_viewer_codes.md`): an AI reaches a container a viewer
+**Viewer codes** (the viewer code rework, `docs/secure-notes/plan/secure_notes_viewer_codes.md`): an AI reaches a container a viewer
 has open only with that viewer's code.
 
 - **Made.** When a viewer's container is open to use (unlocked, or with no password) the service makes a code of six
