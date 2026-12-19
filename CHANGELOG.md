@@ -5,6 +5,8 @@ versioning.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
 ### Changed
 - The code is grouped under `app/SecureNotes` (Crypto, Containers, Notes, Server, Mcp, Tui, Client, Lifecycle, …), and
   the tests mirror it; Laravel Zero's own folders stay. No change in behaviour.
