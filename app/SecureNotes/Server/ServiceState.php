@@ -21,12 +21,14 @@ use App\SecureNotes\Server\Access\AccessToken;
 use App\SecureNotes\Server\Access\CodeBinding;
 use App\SecureNotes\Server\Access\ViewerCodes;
 use App\SecureNotes\Server\Logs\CallLog;
+use App\SecureNotes\Server\Logs\RecentCalls;
 use App\SecureNotes\Server\Logs\ServiceLog;
 use App\SecureNotes\Server\Methods\KeyringMethods;
 use Closure;
 use TheVosCache\McpSuite\Service\Server\Call;
 use TheVosCache\McpSuite\Service\Server\Service;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
+use Throwable;
 
 /**
  * What the service holds: its run key, the unlocked containers with their holders, which TUI is the own TUI of which
@@ -60,6 +62,9 @@ final class ServiceState
 
     public readonly ViewerCodes $codes;
 
+    /** The AI calls per container, for its own viewer (tui.calls). */
+    public readonly RecentCalls $recent;
+
     /** The keyring public key (raw) a client checked against the keyring's secret in this run; new keyring containers are sealed only to it. */
     public ?string $verifiedKeyringKey = null;
 
@@ -72,6 +77,7 @@ final class ServiceState
     ) {
         $this->now = static fn (): int => time();
         $this->codes = new ViewerCodes(fn (): int => ($this->now)());
+        $this->recent = new RecentCalls;
     }
 
     public static function keyOf(string $kind, string $slug): string
@@ -207,6 +213,7 @@ final class ServiceState
         // A viewer whose container is locked has no code any more (decision 6), also a container without a password,
         // which has no key to wipe.
         $this->codes->endFor($key, $why === 'stopping' ? 'stopped' : 'locked', $service);
+        $this->recent->forget($key);
         $held = $this->held[$key] ?? null;
         if ($held === null) {
             return false;
@@ -226,6 +233,7 @@ final class ServiceState
     public function wipeAll(Service $service, string $why): array
     {
         $this->codes->endAll($why === 'stopping' ? 'stopped' : 'locked', $service);
+        $this->recent->clear();
         $wiped = [];
         foreach (array_keys($this->held) as $key) {
             $this->wipe($key, $service, $why);
@@ -311,7 +319,7 @@ final class ServiceState
         if ($call->connection->kind === 'mcp') {
             $binding = $this->codes->bindingOf($call->connection->id);
             if (! $binding instanceof CodeBinding || $binding->target !== self::keyOf($base->kind->value, $base->slug)) {
-                $this->logCall($call, $target, false);
+                $this->logCall($call, $configs, 'code_needed');
 
                 throw new ServiceError('code_needed', "Reaching '{$base->name}' needs the code its viewer shows at the top right: ask the user for it.");
             }
@@ -319,7 +327,7 @@ final class ServiceState
         }
         foreach ($configs as $config) {
             if ($this->isLocked($config)) {
-                $this->logCall($call, $target, false, $binding?->id);
+                $this->logCall($call, $configs, 'locked', $binding);
 
                 throw $this->lockedError($config);
             }
@@ -331,11 +339,11 @@ final class ServiceState
         }
         try {
             $result = $work($session);
-            $this->logCall($call, $target, true, $binding?->id);
+            $this->logCall($call, $configs, 'ok', $binding);
 
             return $result;
-        } catch (ServiceError $error) {
-            $this->logCall($call, $target, false, $binding?->id);
+        } catch (Throwable $error) {
+            $this->logCall($call, $configs, $error instanceof ServiceError ? $error->errorCode : ServiceError::INTERNAL, $binding);
 
             throw $error;
         }
@@ -387,10 +395,25 @@ final class ServiceState
         return new ServiceError('locked', "The {$config->kind->value} '{$config->name}' is locked: ask the user to open it in its viewer (securenotes {$config->kind->value} {$config->slug}) and unlock it.");
     }
 
-    private function logCall(Call $call, ContainerConfig $config, bool $ok, ?string $access = null): void
+    /**
+     * Writes an AI's call to the lasting call log (for the container it worked on) and to the recent calls of every
+     * container it used whose own viewer is open and unlocked: a call through a project on a linked space shows in the
+     * viewers of both. Nothing is kept for a container nobody looks at, so nothing outlives its viewer.
+     *
+     * @param  non-empty-list<ContainerConfig>  $configs  the project or space picked, then the linked space worked on
+     * @param  string  $outcome  `ok`, or the error's code
+     */
+    private function logCall(Call $call, array $configs, string $outcome, CodeBinding|AccessToken|null $access = null): void
     {
-        if ($call->connection->kind === 'mcp') {
-            $this->calls->write((string) $call->connection->name, $call->method, self::keyOf($config->kind->value, $config->slug), $ok, $access);
+        if ($call->connection->kind !== 'mcp') {
+            return;
+        }
+        $target = $configs[count($configs) - 1];
+        $this->calls->write((string) $call->connection->name, $call->method, self::keyOf($target->kind->value, $target->slug), $outcome === 'ok', $access?->id);
+        foreach ($configs as $config) {
+            if ($this->tuiOf($config) !== null && ! $this->isLocked($config)) {
+                $this->recent->add(self::keyOf($config->kind->value, $config->slug), ($this->now)(), $call->method, $access instanceof CodeBinding ? $access->id : null, $outcome);
+            }
         }
     }
 
@@ -411,7 +434,7 @@ final class ServiceState
             }
         }
 
-        $this->logCall($call, $base, false);
+        $this->logCall($call, [$base], 'refused');
 
         throw ServiceError::refused('Your access token for this project has ended, was revoked, or was never approved: ask the user.');
     }
@@ -421,7 +444,7 @@ final class ServiceState
      * for this call only (the project read-only, a space by its link's mode now), wiped when the call ends. A
      * container a TUI holds is used as it is.
      *
-     * @param  list<ContainerConfig>  $configs
+     * @param  non-empty-list<ContainerConfig>  $configs
      * @param  Closure(ContainerSession): array<string, mixed>  $work
      * @return array<string, mixed>
      */
@@ -444,13 +467,13 @@ final class ServiceState
                     if ($config !== $base && $config !== $target) {
                         continue;
                     }
-                    $this->logCall($call, $target, false, $token->id);
+                    $this->logCall($call, $configs, 'refused', $token);
 
                     throw ServiceError::refused("Your access token no longer opens '{$config->name}' (its protection changed): ask the user for a new access token.");
                 }
                 $key = base64_decode($raw, true);
                 if ($key === false || ! $this->keyOpens($config, $key)) {
-                    $this->logCall($call, $target, false, $token->id);
+                    $this->logCall($call, $configs, 'refused', $token);
 
                     throw ServiceError::refused("The key sent for '{$config->name}' does not open it: ask the user for a new access token.");
                 }
@@ -468,7 +491,7 @@ final class ServiceState
             }
             foreach ($configs as $config) {
                 if ($config->isEncrypted() && ! $this->sessionOf($config) instanceof ContainerSession) {
-                    $this->logCall($call, $target, false, $token->id);
+                    $this->logCall($call, $configs, 'locked', $token);
 
                     throw $this->lockedError($config);
                 }
@@ -485,11 +508,11 @@ final class ServiceState
                 : ($this->sessionOf($base) ?? resolve(OpenContainer::class)->execute($base));
             try {
                 $result = $work($session);
-                $this->logCall($call, $target, true, $token->id);
+                $this->logCall($call, $configs, 'ok', $token);
 
                 return $result;
-            } catch (ServiceError $error) {
-                $this->logCall($call, $target, false, $token->id);
+            } catch (Throwable $error) {
+                $this->logCall($call, $configs, $error instanceof ServiceError ? $error->errorCode : ServiceError::INTERNAL, $token);
 
                 throw $error;
             }

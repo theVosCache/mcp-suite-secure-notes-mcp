@@ -11,6 +11,7 @@ use App\SecureNotes\Actions\Containers\RenameContainer;
 use App\SecureNotes\Actions\Spaces\LinkSpace;
 use App\SecureNotes\Actions\Spaces\SetLinkMode;
 use App\SecureNotes\Actions\Spaces\UnlinkSpace;
+use App\SecureNotes\Containers\ContainerActivity;
 use App\SecureNotes\Containers\ContainerSession;
 use App\SecureNotes\Containers\Keypairs;
 use App\SecureNotes\Crypto\Handover\SealedHandover;
@@ -76,7 +77,8 @@ final readonly class ContainerMethods implements Handler
 
     /**
      * Every project and space as clients see them: plain configs only, never a key. An AI also sees whether each
-     * viewer is open and unlocked (so it can ask for its code) and whether it holds a token for it.
+     * viewer is open and unlocked (so it can ask for its code) and whether it holds a token for it; the user's own clients
+     * see how many items it has and when it last changed.
      *
      * @return list<array<string, mixed>>
      */
@@ -98,7 +100,7 @@ final readonly class ContainerMethods implements Handler
                     $linked[] = ['space' => $space->slug, 'mode' => $link->mode->value];
                 }
             }
-            $containers[] = [...$this->describe($project), 'linked' => $linked, ...$this->forAi($call, $project)];
+            $containers[] = [...$this->describe($project), 'linked' => $linked, ...$this->forClient($call, $project)];
         }
         foreach ($spaces as $space) {
             $links = [];
@@ -107,19 +109,19 @@ final readonly class ContainerMethods implements Handler
                     $links[] = ['project' => $byId[$link->projectId], 'mode' => $link->mode->value];
                 }
             }
-            $containers[] = [...$this->describe($space), 'links' => $links, ...$this->forAi($call, $space)];
+            $containers[] = [...$this->describe($space), 'links' => $links, ...$this->forClient($call, $space)];
         }
 
         return $containers;
     }
 
     /**
-     * @return array<string, bool>
+     * @return array<string, bool|int|string|null>
      */
-    private function forAi(?Call $call, ContainerConfig $config): array
+    private function forClient(?Call $call, ContainerConfig $config): array
     {
         if (! $call instanceof Call || $call->connection->kind !== 'mcp') {
-            return [];
+            return resolve(ContainerActivity::class)->of($config);
         }
 
         return [
@@ -313,6 +315,10 @@ final readonly class ContainerMethods implements Handler
             $this->keepOrClose($call, $session);
         }
         $updated = $session->config();
+        if ($this->state->isLocked($updated)) {
+            // Protected from outside its open viewer: it is locked now, and a locked viewer has no code and no calls.
+            $this->state->wipe(ServiceState::keyOf($updated->kind->value, $updated->slug), $call->service, 'lock');
+        }
         $this->changed($call, $updated, 'protection');
 
         return ['container' => $this->describe($updated)];

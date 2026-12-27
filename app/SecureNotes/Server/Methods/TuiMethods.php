@@ -34,7 +34,7 @@ final readonly class TuiMethods implements Handler
 
     public function methods(): array
     {
-        return ['tui.open', 'unlock', 'lock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop'];
+        return ['tui.open', 'unlock', 'lock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop', 'tui.calls'];
     }
 
     public function handle(Call $call): array
@@ -47,6 +47,7 @@ final readonly class TuiMethods implements Handler
             'tui.code.renew' => $this->renew($call),
             'tui.ai.list' => ['sessions' => array_map(fn ($binding): array => $binding->describe(), $this->state->codes->bindingsOf($call->connection->id))],
             'tui.ai.drop' => $this->drop($call),
+            'tui.calls' => ['calls' => $this->state->recent->of($this->openedKey($call))],
             default => throw ServiceError::notFound("No method {$call->method}."),
         };
     }
@@ -57,6 +58,10 @@ final readonly class TuiMethods implements Handler
     public function gone(Connection $connection, Service $service): void
     {
         $this->state->codes->end($connection->id, 'exited', $service);
+        $opened = $connection->attributes[self::OPENED] ?? null;
+        if (is_string($opened)) {
+            $this->state->recent->forget($opened);
+        }
         $this->state->forgetTui($connection->id);
         $this->state->release($connection->id, $service, 'tui_closed');
     }
@@ -151,6 +156,10 @@ final readonly class TuiMethods implements Handler
         if ($call->connection->kind === 'viewer') {
             // Its code ends with the lock, also when a shared space stays unlocked for another TUI (decision 6).
             $this->state->codes->end($call->connection->id, 'locked', $call->service);
+            $opened = $call->connection->attributes[self::OPENED] ?? null;
+            if (is_string($opened)) {
+                $this->state->recent->forget($opened);
+            }
 
             return ['locked' => $this->state->release($call->connection->id, $call->service, 'lock')];
         }
@@ -227,14 +236,20 @@ final readonly class TuiMethods implements Handler
 
     private function opened(Call $call): ContainerConfig
     {
-        $key = $call->connection->attributes[self::OPENED] ?? null;
-        if (! is_string($key)) {
-            throw ServiceError::refused('Open a container first (tui.open).');
-        }
-        [$kind, $slug] = explode(':', $key, 2);
+        [$kind, $slug] = explode(':', $this->openedKey($call), 2);
 
         return $this->state->find(ContainerKind::from($kind), $slug)
             ?? throw ServiceError::notFound('The container this TUI opened no longer exists.');
+    }
+
+    /**
+     * "kind:slug" of the container this TUI opened.
+     */
+    private function openedKey(Call $call): string
+    {
+        $key = $call->connection->attributes[self::OPENED] ?? null;
+
+        return is_string($key) ? $key : throw ServiceError::refused('Open a container first (tui.open).');
     }
 
     /**

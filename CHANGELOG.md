@@ -5,6 +5,15 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+- Service API 3, for the screens of 0.4.0: `container.list` gives the number of items and the last change of each
+  container (from file names and dates, also while it is locked; not to an AI), and `tui.calls` gives a viewer the AI
+  calls on its own container (time, tool, session, outcome; in memory, gone when it locks).
+
+### Changed
+- The service answers API version 3 only. `securenotes self-update` replaces every part at once.
+- CI runs on the runner the repository's `CI_RUNNER` variable names.
+
 ## [0.3.0] - 2026-12-19
 
 ### Changed
