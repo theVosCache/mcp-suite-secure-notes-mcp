@@ -249,7 +249,9 @@ has open only with that viewer's code.
 picks its project or space (`session.use`: with a viewer's code, above, or by slug with an access token, 8a); it reads the project's linked spaces that are unlocked and
 writes one only with a write link, checked on every call with the link as it is then. What an AI writes through a
 project is stored as unreviewed (inside the encrypted note) until the user approves it in the project's TUI; an AI's
-delete of a reviewed note only asks. Every AI write passes the fixed checks (`NoteChecks`: secrets, steering text,
+delete of a reviewed note only asks. The user decides only about what was on screen: approving and reverting
+name the version that was shown (a hash of the note with its review), and the service refuses when it changed since. The
+screens draw no control characters, so an AI's text cannot steer the terminal or hide text there. Every AI write passes the fixed checks (`NoteChecks`: secrets, steering text,
 exact duplicates) and is refused, not stored, when one matches; the patterns catch common shapes only. A note an AI
 writes straight on a space (no review) is marked with that AI's name (`written_by_ai`, inside the encrypted note) until
 the user changes it, so a later reader knows the text came from an AI (security review F3); the skill and the server
