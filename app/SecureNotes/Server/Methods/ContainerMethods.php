@@ -203,7 +203,6 @@ final readonly class ContainerMethods implements Handler
             throw ServiceError::refused("'{$config->name}' is open in a TUI: close it first.");
         }
         resolve(DeleteContainer::class)->execute($config);
-        $this->state->recent->forget(ServiceState::keyOf($config->kind->value, $config->slug));
         $this->changed($call, $config, 'deleted');
 
         return ['deleted' => true];
@@ -316,6 +315,10 @@ final readonly class ContainerMethods implements Handler
             $this->keepOrClose($call, $session);
         }
         $updated = $session->config();
+        if ($this->state->isLocked($updated)) {
+            // Protected from outside its open viewer: it is locked now, and a locked viewer has no code and no calls.
+            $this->state->wipe(ServiceState::keyOf($updated->kind->value, $updated->slug), $call->service, 'lock');
+        }
         $this->changed($call, $updated, 'protection');
 
         return ['container' => $this->describe($updated)];

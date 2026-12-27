@@ -236,6 +236,10 @@ has open only with that viewer's code.
   once (held calls are gone).
 - **Kept out of logs.** The call log notes the binding's id per call, never the code; no event, status or other
   client's answer holds it (a test checks the recorded socket lines and the logs).
+- **The AI calls a viewer shows** (`tui.calls`, 0.4.0). While a container's own viewer is open and unlocked, the service
+  keeps the last 50 AI calls on it in memory: the time, the tool, the binding's id and the outcome (`ok` or an error
+  code). Never arguments, results, titles, note text or the code. Only that viewer can read them. They are forgotten on
+  every lock, when the viewer closes and when the service stops.
 - **What it does not give.** The code is a capability, not cryptography: any process of the same user that has the
   code can use it while the viewer is unlocked (the socket is the user's own, as before; section 9, 11). The code is in
   the AI's chat transcript; it is worthless once the viewer locks or exits. The client name in the viewer's list is
