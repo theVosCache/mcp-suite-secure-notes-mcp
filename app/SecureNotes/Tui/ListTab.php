@@ -9,10 +9,11 @@ use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\Event\CodedKeyEvent;
 use PhpTui\Term\KeyCode;
 use PhpTui\Tui\Extension\Core\Widget\GridWidget;
-use PhpTui\Tui\Extension\Core\Widget\ParagraphWidget;
+use PhpTui\Tui\Extension\Core\Widget\List\ListItem;
+use PhpTui\Tui\Extension\Core\Widget\ListWidget;
 use PhpTui\Tui\Layout\Constraint;
 use PhpTui\Tui\Text\Line;
-use PhpTui\Tui\Text\Span;
+use PhpTui\Tui\Text\Text;
 use PhpTui\Tui\Widget\Direction;
 use PhpTui\Tui\Widget\Widget;
 use TheVosCache\McpSuite\Tui\Form;
@@ -45,7 +46,7 @@ abstract class ListTab implements Tab
     public function __construct(protected readonly ScreenData $data) {}
 
     /**
-     * @return list<string> one line per item
+     * @return list<string|Line> one line per item
      */
     abstract protected function items(): array;
 
@@ -75,6 +76,17 @@ abstract class ListTab implements Tab
     protected function detailWidget(): Widget
     {
         return Theme::text($this->detail());
+    }
+
+    /**
+     * Where the list and the chosen item go: beside each other.
+     */
+    protected function arrange(Widget $list, Widget $detail): Widget
+    {
+        return GridWidget::default()
+            ->direction(Direction::Horizontal)
+            ->constraints(Constraint::percentage(45), Constraint::percentage(55))
+            ->widgets($list, $detail);
     }
 
     /** A key that is not for the list itself. */
@@ -152,6 +164,8 @@ abstract class ListTab implements Tab
             match ($event->code) {
                 KeyCode::Up => $this->selected = max(0, $this->selected - 1),
                 KeyCode::Down => $this->selected = min(max(0, count($this->items()) - 1), $this->selected + 1),
+                KeyCode::Home => $this->selected = 0,
+                KeyCode::End => $this->selected = max(0, count($this->items()) - 1),
                 default => $this->codedKey($event->code),
             };
 
@@ -173,19 +187,14 @@ abstract class ListTab implements Tab
 
         $items = $this->items();
         $this->selected = min($this->selected, max(0, count($items) - 1));
-        $lines = $items === []
-            ? [Line::fromSpan(Span::styled($this->empty(), Theme::muted()))]
-            : array_map(fn (string $item, int $index): Line => $index === $this->selected
-                ? Line::fromSpan(Span::styled('> '.$item, Theme::highlight()))
-                : Line::fromString('  '.$item), $items, array_keys($items));
-
-        $main = GridWidget::default()
-            ->direction(Direction::Horizontal)
-            ->constraints(Constraint::percentage(45), Constraint::percentage(55))
-            ->widgets(
-                Theme::pane($this->listTitle(), ParagraphWidget::fromLines(...$lines)),
-                Theme::pane($this->detailTitle(), $items === [] ? Theme::text('') : $this->detailWidget()),
-            );
+        $main = $this->arrange(
+            Theme::pane($this->listTitle(), $items === [] ? Theme::text($this->empty(), Theme::muted()) : ListWidget::default()
+                ->items(...array_map(fn (string|Line $item): ListItem => ListItem::new(Text::fromLine(is_string($item) ? Line::fromString($item) : $item)), $items))
+                ->select($this->selected)
+                ->highlightSymbol('> ')
+                ->highlightStyle(Theme::highlight())),
+            Theme::pane($this->detailTitle(), $items === [] ? Theme::text('') : $this->detailWidget()),
+        );
 
         return $this->question === null
             ? $main

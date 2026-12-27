@@ -98,7 +98,9 @@ final class AccessTab extends ListTab
                     ->secret('own', 'Own password'),
                 fn (Form $form): bool => $this->approve($item, $form),
             ),
-            $char === 'd' && $item['type'] === 'request' => $this->dashboard->act('access.deny', ['id' => $item['id']], "Denied {$item['code']}."),
+            $char === 'd' && $item['type'] === 'request' => $this->ask('Deny', "Deny {$item['code']}, the access to {$item['project']}?", 'Deny', function () use ($item): void {
+                $this->dashboard->act('access.deny', ['id' => $item['id']], "Denied {$item['code']}.");
+            }),
             $char === 'r' && $item['type'] === 'token' => $this->ask('Revoke', "Revoke the access to {$item['project']}?", 'Revoke', function () use ($item): void {
                 $this->dashboard->act('access.revoke', ['id' => $item['id']], 'Revoked.');
             }),

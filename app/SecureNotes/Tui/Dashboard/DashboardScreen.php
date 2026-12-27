@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Dashboard;
 
+use App\SecureNotes\Enums\ContainerKind;
 use App\SecureNotes\Tui\Launch\Launcher;
 use Closure;
 use TheVosCache\McpSuite\Tui\Lock\LockScreen;
@@ -23,8 +24,15 @@ final class DashboardScreen
         $data->tick();
 
         return new TabbedViewer(
-            'SecureNotesMcp · dashboard',
-            fn (): array => [new ContainersTab($data, $launcher, $suspend), new AccessTab($data), new TemplatesTab($data), new SecurityTab($data)],
+            'securenotes dashboard',
+            fn (): array => [
+                new OverviewTab($data, $launcher, $suspend),
+                new ContainersTab($data, ContainerKind::Project, $launcher, $suspend),
+                new ContainersTab($data, ContainerKind::Space, $launcher, $suspend),
+                new AccessTab($data),
+                new TemplatesTab($data),
+                new SecurityTab($data),
+            ],
             $data->message,
             $timing,
             new LockScreen(new KeyringLock($data), $data->message, $suspend, (int) config('securenotes.unlock_pause_ms') / 1000),

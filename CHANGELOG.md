@@ -11,9 +11,16 @@ versioning.
   calls on its own container (time, tool, session, outcome; in memory, gone when it locks).
 - The dashboard and the project and space viewers have mdvrc's lock screen: a box with the stages of the unlock, a hint
   for how it opens, Ctrl+K for a security key, and the key's PIN asked on the screen.
+- The dashboard has an Overview tab: the keyring, the projects and spaces side by side, and what changed last. o or Enter
+  opens a viewer from there.
 - A viewer locks itself after the idle time and says so; when the service locked it, it says why.
 
 ### Changed
+- The dashboard is titled "securenotes dashboard" and has a tab for projects and one for spaces, with the number of items
+  and the last change per row.
+- The dashboard reads everything again every 2 seconds, so it shows a viewer that opened or closed. It says so when
+  `keyring.json` cannot be read, the link form names the projects or spaces there are, and denying an access request
+  asks first.
 - The service answers API version 3 only. `securenotes self-update` replaces every part at once.
 - CI runs on the runner the repository's `CI_RUNNER` variable names.
 - A wrong PIN is tried on one security key only, also when more keys are set up: a key allows only a few wrong PINs.

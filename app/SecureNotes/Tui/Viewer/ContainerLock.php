@@ -27,6 +27,9 @@ final readonly class ContainerLock implements Lockable
 {
     use UnlocksWithRecords;
 
+    /** How soon an idle viewer asks again after the service refused to lock it. */
+    private const int RETRY_SECONDS = 60;
+
     public function __construct(private ViewerData $data, private int $idleLockSeconds) {}
 
     public function name(): string
@@ -65,7 +68,9 @@ final readonly class ContainerLock implements Lockable
     {
         try {
             $this->data->unlocker->lock();
+            $this->data->lockProblem = null;
         } catch (ServiceError|RuntimeException $problem) {
+            $this->data->lockProblem = $problem->getMessage();
             $this->data->message->set($problem->getMessage(), true);
         }
         $lockedBy = $this->data->lockedBy;
@@ -74,7 +79,7 @@ final readonly class ContainerLock implements Lockable
         // The service's event about this lock is not a lock from outside.
         $this->data->lockedBy = $lockedBy;
         if (! $this->isLocked()) {
-            $this->data->stayedOpenAt = microtime(true);
+            $this->data->stayedOpenAt = microtime(true) - ($this->data->lockProblem === null ? 0 : max(0, $this->idleLockSeconds - self::RETRY_SECONDS));
         }
     }
 
@@ -83,6 +88,9 @@ final readonly class ContainerLock implements Lockable
      */
     public function partlyLocked(): string
     {
+        if ($this->data->lockProblem !== null) {
+            return 'That failed, and it is still open: '.$this->data->lockProblem;
+        }
         if ($this->data->isEncrypted()) {
             return $this->data->title().' stays open, because another viewer has it open too. Its code ended.';
         }
