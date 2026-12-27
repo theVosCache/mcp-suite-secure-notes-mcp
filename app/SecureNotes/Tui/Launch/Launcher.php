@@ -62,7 +62,7 @@ final readonly class Launcher
     public function open(array $container, Closure $suspend): string
     {
         if (($container['tui'] ?? false) === true) {
-            throw new RuntimeException("'{$container['name']}' is already open in a TUI. Only one TUI per {$container['kind']}.");
+            throw new RuntimeException("'{$container['name']}' is already open in a viewer. Only one viewer per {$container['kind']}.");
         }
         $where = $this->where();
         if ($where === self::HERE) {

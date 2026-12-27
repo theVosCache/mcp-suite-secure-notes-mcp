@@ -51,4 +51,34 @@ final class DashboardData extends ScreenData
     {
         return array_values(array_filter($this->containers, fn (array $container): bool => $container['kind'] === 'space'));
     }
+
+    /**
+     * Every project and space, the last changed first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function recent(): array
+    {
+        $all = $this->containers;
+        usort($all, fn (array $a, array $b): int => (string) $b['changed_at'] <=> (string) $a['changed_at']);
+
+        return $all;
+    }
+
+    /**
+     * The other side of a container's links by name: a project's spaces, or a space's projects.
+     *
+     * @param  array<string, mixed>  $container
+     * @return list<string> such as "Team (write)"
+     */
+    public function linked(array $container): array
+    {
+        $other = $container['kind'] === 'space' ? 'project' : 'space';
+        $names = array_column($other === 'project' ? $this->projects() : $this->spaces(), 'name', 'slug');
+
+        return array_values(array_map(
+            fn (array $link): string => ($names[$link[$other]] ?? $link[$other])." ({$link['mode']})",
+            $container[$other === 'project' ? 'links' : 'linked'] ?? [],
+        ));
+    }
 }
