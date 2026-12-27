@@ -44,11 +44,13 @@ final class NoteForm
     /**
      * @param  string  $format  Note::MARKDOWN or Note::TABLE
      * @param  array<string, mixed>|null  $note  the note being edited, as notes.get gives it; null for a new one
+     * @param  string  $place  where the note is or goes, such as "Space Team"
      */
     public function __construct(
         public readonly string $format,
         public readonly ?array $note = null,
         ?string $folder = null,
+        private readonly string $place = '',
     ) {
         $this->title = new TextInput((string) ($note['title'] ?? ''), maxLength: NoteService::MAX_TITLE);
         $this->folder = new TextInput((string) ($note['folder'] ?? $folder ?? ''), maxLength: NoteService::MAX_FOLDER);
@@ -137,7 +139,7 @@ final class NoteForm
         $panes = [];
         $constraints = [];
         $kind = $this->format === Note::TABLE ? 'table' : 'note';
-        $heading = ($this->note === null ? "New {$kind}" : "Edit {$kind}");
+        $heading = ($this->note === null ? "New {$kind}" : "Edit {$kind}").($this->place === '' ? '' : " in {$this->place}");
 
         foreach ($this->fields() as $index => $field) {
             $focused = $this->field === $index;

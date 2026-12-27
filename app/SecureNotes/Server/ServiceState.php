@@ -438,7 +438,7 @@ final class ServiceState
 
         $this->logCall($call, [$base], 'refused');
 
-        throw ServiceError::refused('Your access token for this project has ended, was revoked, or was never approved: ask the user.');
+        throw ServiceError::refused('Your access token for this project has ended, was revoked, was never approved, or no longer opens it because its protection changed: ask the user for a new access token.');
     }
 
     /**

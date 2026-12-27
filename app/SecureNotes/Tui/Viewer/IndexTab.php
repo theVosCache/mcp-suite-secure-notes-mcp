@@ -6,6 +6,7 @@ namespace App\SecureNotes\Tui\Viewer;
 
 use App\SecureNotes\Data\Note;
 use App\SecureNotes\Support\AiJson;
+use App\SecureNotes\Tui\ShownText;
 use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\Event\CodedKeyEvent;
 use PhpTui\Term\KeyCode;
@@ -133,7 +134,7 @@ final class IndexTab implements Tab
             $locked = $group['locked'] ?? false;
             $heading = $index === 0
                 ? 'Project '.$group['name']
-                : "Space {$group['name']} ({$group['mode']} link".($locked ? ', locked: AIs get no notes until you unlock it in the Spaces tab' : '').')';
+                : "Space {$group['name']} ({$group['mode']} link".($locked ? ', locked: an AI with your code gets no notes until you unlock it in the Spaces tab' : '').')';
             array_push($lines, ...$this->markdown->plain('## '.$heading, $width, Theme::notice()->addModifier(Modifier::BOLD)), ...[Line::fromString('')]);
             if (! $locked) {
                 array_push($lines, ...(($group['notes'] ?? []) === []
@@ -185,7 +186,7 @@ final class IndexTab implements Tab
     {
         $lines = [];
         foreach (explode("\n", AiJson::encode($this->viewer->index)) as $line) {
-            foreach (mb_str_split($line, max(1, $width)) as $part) {
+            foreach (ShownText::cut($line, $width) as $part) {
                 $lines[] = Line::fromString($part);
             }
         }

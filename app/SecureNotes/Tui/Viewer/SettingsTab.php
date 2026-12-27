@@ -20,6 +20,7 @@ use PhpTui\Tui\Layout\Constraint;
 use PhpTui\Tui\Widget\Direction;
 use PhpTui\Tui\Widget\Widget;
 use RuntimeException;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
 use TheVosCache\McpSuite\Tui\Form;
 use Throwable;
 
@@ -130,7 +131,7 @@ final class SettingsTab extends ViewerListTab
         $rows = [
             ['setting' => 'name', 'label' => 'Name', 'value' => $this->viewer->name(), 'help' => "Enter renames the project. Only the name that is shown changes; the folder keeps its name ({$this->viewer->slug}), so links and commands keep working.", 'space' => ''],
             ['setting' => 'template', 'label' => 'Template', 'value' => (string) ($this->viewer->info['template']['name'] ?? 'none'), 'help' => 'Enter chooses another template. It decides which project info fields there are. A field the new template does not have stays while it is filled in. Templates are edited on the dashboard\'s Templates tab.', 'space' => ''],
-            ['setting' => 'protection', 'label' => 'Protection', 'value' => Format::protection($this->viewer->protection()), 'help' => 'Enter changes how the project is encrypted: with the keyring, with its own password, or not at all. Every item is moved to a new key.', 'space' => ''],
+            ['setting' => 'protection', 'label' => 'Protection', 'value' => Format::protection($this->viewer->protection()), 'help' => 'Enter changes how the project is encrypted: with the keyring, with its own password, or not at all. Every item is moved to a new key, and access tokens for this project end.', 'space' => ''],
         ];
         foreach ($this->viewer->spaces() as $space) {
             $rows[] = ['setting' => 'space', 'label' => 'Space: '.$space['name'], 'value' => (string) $space['mode'], 'help' => 'Enter switches between read and write; d or Delete unlinks it. Read lets this project read the space; write also lets it change the space, and so pass text to every other linked project and its AIs.', 'space' => (string) $space['slug']];
@@ -224,7 +225,7 @@ final class SettingsTab extends ViewerListTab
         $now = Protection::from($this->viewer->protection());
         $form = new Form("Protect it with: {$target->label()}", match ($target) {
             Protection::None => 'Every note becomes a plain file that anything on this computer can read.',
-            Protection::Own => 'The recovery key is shown once, after this. Without it and the password the notes are lost.',
+            Protection::Own => 'The recovery key is shown next, before anything changes. Without it and the password the notes are lost.',
             Protection::Keyring => 'From then on it opens with the keyring.',
         });
         $keys = fn (): string => ($this->records()?->keys() ?? []) === [] ? '' : ' (empty: a security key)';
@@ -252,36 +253,73 @@ final class SettingsTab extends ViewerListTab
     private function protect(Form $form, Protection $target): bool
     {
         $change = new ProtectionChange($this->viewer->backend);
-        $recovery = null;
+        $typed = [];
+        foreach (['current', 'keyring', 'new', 'repeat'] as $field) {
+            $typed[$field] = $form->has($field) ? $form->value($field) : null;
+        }
+        $form->clearSecrets();
         try {
-            throw_if($target === Protection::Own && $form->value('new') !== $form->value('repeat'), InvalidArgumentException::class, 'The passwords do not match.');
+            throw_if($typed['new'] !== $typed['repeat'], InvalidArgumentException::class, 'The passwords do not match.');
             $config = ContainerConfig::fromArray($this->viewer->opened['container']['config']);
-            if ($form->has('current')) {
-                $this->check($config->protection, $form->value('current'), fn (UnlockCredentials $credentials) => $change->checkCurrent($config, $credentials));
+            if ($typed['current'] !== null) {
+                $this->check($config->protection, $typed['current'], fn (UnlockCredentials $credentials) => $change->checkCurrent($config, $credentials));
             }
-            if ($form->has('keyring')) {
-                $this->check(Protection::Keyring, $form->value('keyring'), $change->checkKeyring(...));
+            if ($typed['keyring'] !== null) {
+                $this->check(Protection::Keyring, $typed['keyring'], $change->checkKeyring(...));
             }
-            if ($target === Protection::Own) {
-                $recovery = $change->toOwnPassword($config, (string) base64_decode((string) $this->viewer->opened['run_key'], true), $form->value('new'));
-            } else {
-                $change->to($config, $target);
+            if ($typed['new'] === null) {
+                $this->changed($target, $change->to($config, $target));
+
+                return true;
             }
+            $own = $change->toOwnPassword($config, (string) base64_decode((string) $this->viewer->opened['run_key'], true), $typed['new']);
         } catch (RuntimeException|InvalidArgumentException $problem) {
             $this->viewer->message->set($problem->getMessage(), true);
 
             return false;
         } finally {
-            $form->clearSecrets();
+            foreach ($typed as &$secret) {
+                if ($secret !== null && $secret !== '') {
+                    sodium_memzero($secret);
+                }
+            }
+            unset($secret);
         }
-        $this->viewer->reload();
-        $this->viewer->tick();
-        $this->viewer->message->set("The project now uses: {$target->label()}.");
-        if ($recovery !== null) {
-            $this->ask('Recovery key', "Write this recovery key down now; it is shown only once:\n\n{$recovery}", 'Done', fn () => null);
-        }
+        $this->showRecoveryKey($own['recovery_key'], fn (): bool => $this->sendOwn($change, $own['change']));
 
         return true;
+    }
+
+    /**
+     * Sends the change to an own password, after the user wrote the recovery key down. The key stays on screen when it
+     * fails: without an answer nobody knows here whether it was made.
+     *
+     * @param  array<string, mixed>  $own
+     */
+    private function sendOwn(ProtectionChange $change, array $own): bool
+    {
+        try {
+            $ended = $change->send($own);
+        } catch (ServiceError $refused) {
+            $this->viewer->message->set($refused->getMessage(), true);
+
+            return false;
+        } catch (RuntimeException $problem) {
+            $this->viewer->message->set($problem->getMessage().' The change may have been made all the same: then the new password and this recovery key open the project.', true);
+            $this->viewer->reload();
+
+            return false;
+        }
+        $this->changed(Protection::Own, $ended);
+
+        return true;
+    }
+
+    private function changed(Protection $target, int $tokensEnded): void
+    {
+        $this->viewer->reload();
+        $this->viewer->tick();
+        $this->viewer->message->set("The project now uses: {$target->label()}.".($tokensEnded === 0 ? '' : ' '.Format::count($tokensEnded, 'access token').' ended: the old key opens nothing any more.'));
     }
 
     /**
