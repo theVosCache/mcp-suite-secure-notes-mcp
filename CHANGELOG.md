@@ -49,6 +49,9 @@ versioning.
 - An unlock fails, and locks again, when the notes cannot be read; before, the viewer opened without notes.
 - The TUI package is 0.5.0, which has the lock screen.
 
+### Security
+- Guzzle 7.19.1, CommonMark 2.11.5 and Carbon 3.17.0, which fix known vulnerabilities.
+
 ## [0.3.0] - 2026-12-19
 
 ### Changed
