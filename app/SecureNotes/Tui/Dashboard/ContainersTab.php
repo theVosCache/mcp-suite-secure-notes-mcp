@@ -6,6 +6,7 @@ namespace App\SecureNotes\Tui\Dashboard;
 
 use App\SecureNotes\Client\OwnRecords;
 use App\SecureNotes\Enums\ContainerKind;
+use App\SecureNotes\Tui\Format;
 use App\SecureNotes\Tui\Launch\Launcher;
 use App\SecureNotes\Tui\ListTab;
 use Closure;

@@ -13,9 +13,15 @@ versioning.
   for how it opens, Ctrl+K for a security key, and the key's PIN asked on the screen.
 - The dashboard has an Overview tab: the keyring, the projects and spaces side by side, and what changed last. o or Enter
   opens a viewer from there.
+- A viewer's Overview shows the AI calls of this session, the access tokens for the project, and the project info beside
+  them (PgUp/PgDn scroll it).
+- The Spaces tab opens a linked space's notes in place; a locked space is unlocked there first.
+- The Review tab edits a note (and so approves it) and deletes it; what changed scrolls.
+- The Project info tab empties a field (d) and edits table fields. Tables have an editor: cells, rows and columns.
 - A viewer locks itself after the idle time and says so; when the service locked it, it says why.
 
 ### Changed
+- The viewers are titled "Project X" and "Space X".
 - The dashboard is titled "securenotes dashboard" and has a tab for projects and one for spaces, with the number of items
   and the last change per row.
 - The service answers API version 3 only. `securenotes self-update` replaces every part at once.

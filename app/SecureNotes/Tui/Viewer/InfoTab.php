@@ -4,18 +4,24 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Viewer;
 
+use App\SecureNotes\Tui\Format;
+use Closure;
 use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\Event\CodedKeyEvent;
 use PhpTui\Term\KeyCode;
 use PhpTui\Tui\Text\Line;
 use PhpTui\Tui\Widget\Widget;
+use RuntimeException;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
 use TheVosCache\McpSuite\Tui\Form;
+use TheVosCache\McpSuite\Tui\MarkdownRenderer;
 use TheVosCache\McpSuite\Tui\ScrollablePreview;
+use TheVosCache\McpSuite\Tui\Theme;
 
 /**
- * The project info: the fields of its template with their values. e changes a text (a line), a long text or a list
- * (one item per line, in the editor). The service saves only what it previewed: the TUI asks for the preview and
- * confirms it in one go, since the user typed the change here.
+ * The project info: the fields of its template with their values. e or Enter fills a field in: a text on one line, a long
+ * text or a list (one item per line) in the editor, a table in the table editor; d or Delete empties it. An AI's request
+ * to change the info is read in full first (v), and only from that view approved or denied.
  */
 final class InfoTab extends ViewerListTab
 {
@@ -39,43 +45,85 @@ final class InfoTab extends ViewerListTab
 
     protected function listTitle(): string
     {
-        return 'Fields'.(isset($this->viewer->info['template']['name']) ? " ({$this->viewer->info['template']['name']})" : '');
+        return 'Fields ('.($this->viewer->info['template']['name'] ?? 'no template').')';
     }
 
     protected function detailTitle(): string
     {
-        return (string) ($this->field()['label'] ?? 'Field');
+        $field = $this->field();
+
+        return $field === [] ? 'Project info' : $field['label'].' · '.InfoView::typeLabel($field).(isset($field['no_longer_in_template']) ? ' · no longer in the template' : '');
     }
 
     protected function empty(): string
     {
-        return 'This project has no template fields.';
+        return InfoView::noFields($this->viewer->info);
     }
 
     protected function items(): array
     {
-        return array_values(array_map(fn (array $field): string => $field['label'].(self::isEmpty($field) ? '' : ' ✓'), $this->viewer->info['fields'] ?? []));
+        return array_values(array_map(
+            fn (array $field): string => Format::column((string) $field['label'], 25).(InfoView::isEmpty($field) ? '·' : '✓'),
+            $this->viewer->info['fields'] ?? [],
+        ));
     }
 
     protected function detail(): string
     {
+        return '';
+    }
+
+    protected function detailLines(): Closure
+    {
         $field = $this->field();
-        $requests = '';
-        if ($this->viewer->infoRequests !== []) {
-            $lines = array_map(fn (array $request): string => "  {$request['client']} (says so itself): {$request['summary']}", $this->viewer->infoRequests);
-            $requests = "AI requests (v reads the first in full, to approve or deny it):\n".implode("\n", $lines)."\n\n";
+
+        return fn (int $width): array => [...$this->requestLines($width), ...(new InfoView)->value($field, $width)];
+    }
+
+    /**
+     * The AI requests that wait, above the field: they must not be missed.
+     *
+     * @return list<Line>
+     */
+    private function requestLines(int $width): array
+    {
+        if ($this->viewer->infoRequests === []) {
+            return [];
+        }
+        $markdown = new MarkdownRenderer;
+        $lines = $markdown->plain('AI requests (v reads the first in full, to approve or deny it):', $width, Theme::notice());
+        foreach ($this->viewer->infoRequests as $request) {
+            array_push($lines, ...$markdown->plain("{$request['client']} (says so itself): {$request['summary']}", $width));
         }
 
-        return $requests.match ($field['type'] ?? '') {
-            'list' => implode("\n", array_map(fn (string $item): string => "- {$item}", (array) ($field['value'] ?? []))),
-            'table' => $this->table((array) ($field['value'] ?? [])),
-            default => (string) ($field['value'] ?? ''),
-        };
+        return [...$lines, Line::fromString('')];
     }
 
     protected function keys(): string
     {
-        return '↑↓ choose · e change the field'.($this->viewer->infoRequests === [] ? '' : ' · v (or a, r) read the AI request in full').' · Tab next tab · Esc lock';
+        return match (true) {
+            $this->viewer->infoRequests !== [] => 'v (or a, r) reads the AI request in full. ',
+            default => '',
+        }.(($this->viewer->info['fields'] ?? []) === [] ? 'This project has no info fields.' : 'Up/Down select a field. e or Enter fills it in, d empties it. PgUp/PgDn scroll.');
+    }
+
+    protected function listWidth(): int
+    {
+        return 35;
+    }
+
+    protected function detailKey(): string
+    {
+        return (string) ($this->field()['key'] ?? '');
+    }
+
+    protected function codedKey(KeyCode $code): void
+    {
+        match ($code) {
+            KeyCode::Enter => $this->key('e'),
+            KeyCode::Delete => $this->key('d'),
+            default => null,
+        };
     }
 
     protected function key(string $char): void
@@ -90,36 +138,47 @@ final class InfoTab extends ViewerListTab
             return;
         }
         $field = $this->field();
-        if ($char !== 'e' || $field === []) {
+        if ($field === []) {
+            return;
+        }
+        if ($char === 'd' && ! InfoView::isEmpty($field)) {
+            $this->ask('Clear field', "Empty '{$field['label']}'?".(isset($field['no_longer_in_template']) ? ' The template no longer has it, so it disappears.' : ''), 'Clear', function () use ($field): void {
+                $this->save($field, null);
+            });
+        }
+        if ($char !== 'e') {
             return;
         }
         match ($field['type']) {
             'text' => $this->openForm(
-                (new Form("Change {$field['label']}", 'One line.'))->text('value', $field['label'], (string) ($field['value'] ?? '')),
+                (new Form((string) $field['label'], 'One line.'))->text('value', $field['label'], (string) ($field['value'] ?? '')),
                 fn (Form $form): bool => $this->save($field, trim($form->value('value'))),
             ),
-            'long_text' => $this->edit("Change {$field['label']}", (string) ($field['value'] ?? ''), fn (string $text): bool => $this->save($field, $text)),
-            'list' => $this->edit("Change {$field['label']} (one item per line)", implode("\n", (array) ($field['value'] ?? [])), fn (string $text): bool => $this->save(
+            'long_text' => $this->edit("{$field['label']} (markdown)", (string) ($field['value'] ?? ''), fn (string $text): bool => $this->save($field, $text)),
+            'list' => $this->edit("{$field['label']} (one item per line)", implode("\n", (array) ($field['value'] ?? [])), fn (string $text): bool => $this->save(
                 $field,
                 array_values(array_filter(array_map(trim(...), explode("\n", $text)), fn (string $item): bool => $item !== '')),
             )),
-            default => $this->data->message->set('A table field is changed by an AI (project_info_update) or in a later version of this screen.', true),
+            default => $this->editTable(new InfoTable($this->viewer, (string) $field['key'])),
         };
     }
 
     /**
      * @param  array<string, mixed>  $field
-     * @param  string|list<string>  $value
+     * @param  string|list<string>|null  $value  null empties the field
      */
-    private function save(array $field, string|array $value): bool
+    private function save(array $field, string|array|null $value): bool
     {
-        $values = [$field['key'] => $value];
-        $preview = $this->data->act('project_info.update', ['values' => $values]);
-        if ($preview === null) {
+        try {
+            $this->viewer->saveInfo([$field['key'] => $value]);
+        } catch (ServiceError|RuntimeException $problem) {
+            $this->viewer->message->set($problem->getMessage(), true);
+
             return false;
         }
+        $this->viewer->message->set("Saved '{$field['label']}'.");
 
-        return $this->change('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']], "Saved {$field['label']}.");
+        return true;
     }
 
     public function handle(object $event): void
@@ -291,16 +350,6 @@ final class InfoTab extends ViewerListTab
         }
 
         return implode("\n", $lines);
-    }
-
-    /**
-     * @param  array<string, mixed>  $field
-     */
-    private static function isEmpty(array $field): bool
-    {
-        $value = $field['value'] ?? null;
-
-        return $value === null || $value === '' || $value === [] || (is_array($value) && ($value['rows'] ?? null) === []);
     }
 
     /**

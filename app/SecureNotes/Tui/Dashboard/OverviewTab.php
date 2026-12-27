@@ -6,6 +6,7 @@ namespace App\SecureNotes\Tui\Dashboard;
 
 use App\SecureNotes\Data\KeyringConfig;
 use App\SecureNotes\Enums\Protection;
+use App\SecureNotes\Tui\Format;
 use App\SecureNotes\Tui\Launch\Launcher;
 use Closure;
 use PhpTui\Term\Event\CharKeyEvent;

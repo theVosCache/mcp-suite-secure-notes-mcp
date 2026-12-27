@@ -130,7 +130,7 @@ it('writes a note in the TUI, reviewed at once, and approves what an AI wrote', 
     Keys::type($viewer, 'a');
     $viewer->tick();
     expect($data->review)->toBe([])
-        ->and(Render::text($viewer->build(), 80, 30))->toContain('Nothing waits for review');
+        ->and(Render::text($viewer->build(), 120, 30))->toContain('Nothing waits for your review.');
 });
 
 it('redraws a shared space in one project TUI when another project TUI changes it', function (): void {
@@ -155,9 +155,9 @@ it('unlocks a linked space with its own password from the Spaces tab', function 
     unlockScreen($viewer);
     Keys::press($viewer, KeyCode::Tab, 2);
     Keys::press($viewer, KeyCode::Down);
-    expect(Render::text($viewer->build()))->toContain('vault')->toContain('locked');
+    expect(Render::text($viewer->build()))->toContain('Vault')->toContain('🔒')->toContain('needs its own password');
 
-    Keys::type($viewer, 'u');
+    Keys::press($viewer, KeyCode::Enter);
     Keys::type($viewer, 'vault password');
     Keys::press($viewer, KeyCode::Enter);
     $viewer->tick();

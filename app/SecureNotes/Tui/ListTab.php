@@ -78,6 +78,20 @@ abstract class ListTab implements Tab
         return Theme::text($this->detail());
     }
 
+    /** What the detail pane says while the list is empty. */
+    protected function emptyDetail(): string
+    {
+        return '';
+    }
+
+    /**
+     * The chosen item with its pane.
+     */
+    protected function detailPane(bool $empty): Widget
+    {
+        return Theme::pane($this->detailTitle(), $empty ? Theme::text($this->emptyDetail(), Theme::muted()) : $this->detailWidget());
+    }
+
     /**
      * Where the list and the chosen item go: beside each other.
      */
@@ -193,7 +207,7 @@ abstract class ListTab implements Tab
                 ->select($this->selected)
                 ->highlightSymbol('> ')
                 ->highlightStyle(Theme::highlight())),
-            Theme::pane($this->detailTitle(), $items === [] ? Theme::text('') : $this->detailWidget()),
+            $this->detailPane($items === []),
         );
 
         return $this->question === null

@@ -4,18 +4,31 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Viewer;
 
+use App\SecureNotes\Tui\Format;
+use Illuminate\Support\Facades\Date;
 use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\Event\CodedKeyEvent;
 use PhpTui\Term\KeyCode;
+use PhpTui\Tui\Extension\Core\Widget\Buffer\BufferContext;
+use PhpTui\Tui\Extension\Core\Widget\BufferWidget;
+use PhpTui\Tui\Extension\Core\Widget\GridWidget;
+use PhpTui\Tui\Extension\Core\Widget\ParagraphWidget;
+use PhpTui\Tui\Layout\Constraint;
+use PhpTui\Tui\Text\Line;
+use PhpTui\Tui\Text\Span;
+use PhpTui\Tui\Widget\Direction;
 use PhpTui\Tui\Widget\Widget;
+use TheVosCache\McpSuite\Common\Time\LocalTime;
+use TheVosCache\McpSuite\Tui\MarkdownRenderer;
+use TheVosCache\McpSuite\Tui\ScrollablePreview;
 use TheVosCache\McpSuite\Tui\Tab;
 use TheVosCache\McpSuite\Tui\Theme;
 use TheVosCache\McpSuite\Tui\TickResult;
 
 /**
- * The container at a glance: what it is, how it is protected, its linked spaces, what waits for review, and the AI
- * sessions that use this viewer's code. Here the user hides the code (h), makes a new one (c) and drops a session (d);
- * both ask for the key a second time when sessions would be cut off.
+ * The container at a glance: what it is, who reaches it (the code, the AI sessions that use it, access tokens) and what
+ * AIs did in it; for a project also its project info, next to that. Here the user hides the code (h), makes a new one (c)
+ * and drops a session (d); both ask for the key a second time when sessions would be cut off.
  */
 final class OverviewTab implements Tab
 {
@@ -32,7 +45,12 @@ final class OverviewTab implements Tab
     /** The code that was live when a key was armed: a new code (a lock, a reconnect, a renew) cancels the confirm. */
     private ?string $armedCode = null;
 
-    public function __construct(private readonly ViewerData $data) {}
+    private readonly ScrollablePreview $info;
+
+    public function __construct(private readonly ViewerData $data)
+    {
+        $this->info = new ScrollablePreview;
+    }
 
     public function title(): string
     {
@@ -41,46 +59,130 @@ final class OverviewTab implements Tab
 
     public function build(): Widget
     {
-        $config = $this->data->opened['container']['config'] ?? [];
-        $index = $this->data->index;
-        $notes = count($index['project']['notes'] ?? $index['space']['notes'] ?? []);
-        $lines = [
-            ucfirst($this->data->kind)."   {$this->data->name()} ({$this->data->slug})",
-            'Protection  '.match ($config['protection'] ?? 'none') {
-                'keyring' => 'the keyring',
-                'own' => 'its own password',
-                default => 'none (plain files)',
-            },
-            "Notes       {$notes}",
-        ];
-        if ($this->data->isProject()) {
-            $lines[] = 'Review      '.count($this->data->review).' waiting';
-            $lines[] = 'Template    '.($this->data->info['template']['name'] ?? 'none');
-            $lines[] = '';
-            $lines[] = 'Linked spaces';
-            foreach ($this->data->spaces() as $space) {
-                $lines[] = "  {$space['slug']} ({$space['mode']}".($space['locked'] ? ', locked' : '').')';
-            }
+        $left = $this->left();
+        if (! $this->data->isProject()) {
+            return $left;
         }
-        $lines[] = '';
-        $lines[] = 'AI sessions using this viewer\'s code';
+
+        return GridWidget::default()
+            ->direction(Direction::Horizontal)
+            ->constraints(Constraint::percentage(45), Constraint::percentage(55))
+            ->widgets($left, $this->info->widget(
+                function (int $total, int $height, int $scroll): string {
+                    $position = ScrollablePreview::position($total, $height, $scroll);
+
+                    return 'Project info'.($position === '' ? '' : ' · '.$position);
+                },
+                'info',
+                (string) $this->data->version,
+                fn (int $width): array => (new InfoView)->all($this->data->info, $width),
+            ));
+    }
+
+    /**
+     * Three panes, as high as their text needs at this width; the AI activity gets the rest.
+     */
+    private function left(): Widget
+    {
+        return BufferWidget::new(function (BufferContext $context): void {
+            $width = max(1, $context->area->width - 4);
+            $text = new MarkdownRenderer;
+            $summary = $text->plain(implode("\n", $this->summary()), $width);
+            $access = array_merge(...array_map(fn (string $line): array => $text->plain($line, $width), $this->access()));
+            // The activity keeps two lines at least.
+            $room = max(3, $context->area->height - count($summary) - 2 - 4);
+
+            $context->draw(GridWidget::default()
+                ->direction(Direction::Vertical)
+                ->constraints(Constraint::length(count($summary) + 2), Constraint::length(min(count($access) + 2, $room)), Constraint::min(3))
+                ->widgets(
+                    Theme::pane($this->data->name(), ParagraphWidget::fromLines(...$summary)),
+                    Theme::pane('AI access', ParagraphWidget::fromLines(...$access)),
+                    Theme::pane('AI activity in this session', ParagraphWidget::fromLines(...$this->activity($width))),
+                ));
+        });
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function summary(): array
+    {
+        $lines = [
+            $this->data->title()." ({$this->data->slug})",
+            'Protection: '.Format::protection($this->data->protection()),
+            'Notes: '.count($this->data->notes()),
+        ];
+        if (! $this->data->isProject()) {
+            return [...$lines, 'Linked projects: '.($this->data->linkedProjects === [] ? 'none' : implode(', ', $this->data->linkedProjects))];
+        }
+        $spaces = array_map(fn (array $space): string => "{$space['name']} ({$space['mode']}".($space['locked'] ? ', locked' : '').')', $this->data->spaces());
+
+        return [
+            ...$lines,
+            'Review: '.count($this->data->review).' waiting',
+            'Template: '.($this->data->info['template']['name'] ?? 'none'),
+            'Linked spaces: '.($spaces === [] ? 'none' : implode(', ', $spaces)),
+        ];
+    }
+
+    /**
+     * @return non-empty-list<string>
+     */
+    private function access(): array
+    {
         if ($this->data->unlocker->code === null) {
-            $lines[] = '  There is no code'.($this->data->isLocked() && $this->data->isEncrypted() ? ' while it is locked.' : ': press c to make one.');
+            $lines = ['There is no code'.($this->data->isLocked() && $this->data->isEncrypted() ? ' while it is locked.' : ': press c to make one.')];
+        } else {
+            $lines = [$this->data->codeHidden
+                ? 'The code is hidden (h shows it).'
+                : 'Give an AI the code at the top right to let it in.'];
+            $lines[] = 'AI sessions using this viewer\'s code'.($this->data->sessions === [] ? ': none' : '');
         }
         foreach ($this->data->sessions as $i => $session) {
             $mark = $i === $this->selected ? '▸ ' : '  ';
-            $lines[] = "{$mark}{$session['client']} (says so itself) · since ".substr($session['since'], 11, 5).' · last call '.substr($session['last_call'], 11, 5);
+            $lines[] = "{$mark}{$session['client']} (says so itself) · since ".$this->time($session['since'], 'H:i').' · last call '.$this->time($session['last_call'], 'H:i');
         }
-        if ($this->data->unlocker->code !== null && $this->data->sessions === []) {
-            $lines[] = '  none';
+        foreach ($this->data->tokens as $token) {
+            $lines[] = "Access token: {$token['client']} (says so itself), until ".$this->time($token['until'], 'Y-m-d H:i');
         }
 
-        return Theme::pane($this->data->name(), Theme::text(implode("\n", $lines)));
+        return $lines;
+    }
+
+    /**
+     * @return non-empty-list<Line>
+     */
+    private function activity(int $width): array
+    {
+        if ($this->data->calls === []) {
+            return [Line::fromSpan(Span::styled('No calls yet.', Theme::muted()))];
+        }
+
+        return array_map(function (array $call) use ($width): Line {
+            $who = $call['binding'] === null ? 'access token' : $this->data->clients[$call['binding']] ?? 'an AI';
+            $ok = $call['outcome'] === 'ok';
+
+            return Line::fromSpans(
+                Span::fromString($this->time($call['time'], 'H:i:s').'  '),
+                Span::styled($ok ? 'ok    ' : 'failed', $ok ? Theme::muted() : Theme::danger()),
+                // After the time and the outcome, cut to what is left of the line.
+                Span::fromString(mb_strimwidth("  {$who}  {$call['tool']}".($ok ? '' : " ({$call['outcome']})"), 0, max(2, $width - 16), '…')),
+            );
+        }, $this->data->calls);
+    }
+
+    private function time(string $moment, string $format): string
+    {
+        return LocalTime::format(Date::parse($moment), $format);
     }
 
     public function handle(object $event): void
     {
         $this->data->activity();
+        if ($this->info->wheel($event)) {
+            return;
+        }
         $count = count($this->data->sessions);
         $this->selected = min($this->selected, max(0, $count - 1));
         if ($event instanceof CodedKeyEvent) {
@@ -88,6 +190,10 @@ final class OverviewTab implements Tab
             match ($event->code) {
                 KeyCode::Up => $this->selected = max(0, $this->selected - 1),
                 KeyCode::Down => $this->selected = min(max(0, $count - 1), $this->selected + 1),
+                KeyCode::PageUp => $this->info->page(-1),
+                KeyCode::PageDown => $this->info->page(1),
+                KeyCode::Home => $this->info->top(),
+                KeyCode::End => $this->info->bottom(),
                 default => null,
             };
 
@@ -140,7 +246,7 @@ final class OverviewTab implements Tab
 
     public function hint(): string
     {
-        return 'h hide/show the code · c new code · ↑↓ d drop an AI session · Tab next tab · Esc lock · Esc Esc quit';
+        return 'h hides the code, c makes a new one. Up/Down select an AI session, d drops it.'.($this->data->isProject() ? ' PgUp/PgDn scroll the project info.' : '');
     }
 
     public function tick(): TickResult

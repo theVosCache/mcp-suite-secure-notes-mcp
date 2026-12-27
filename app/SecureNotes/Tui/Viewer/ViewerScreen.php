@@ -21,9 +21,9 @@ final class ViewerScreen
     public static function viewer(ViewerData $data, Closure $suspend, ?TimingLog $timing = null, int $idleLockSeconds = 1800): TabbedViewer
     {
         return new TabbedViewer(
-            fn (): string => 'SecureNotesMcp · '.$data->kind.' '.$data->name(),
+            $data->title(...),
             fn (): array => $data->isProject()
-                ? [new OverviewTab($data), new NotesTab($data), new SpacesTab($data), new ReviewTab($data), new InfoTab($data)]
+                ? [new OverviewTab($data), new NotesTab($data), new SpacesTab($data, $suspend), new ReviewTab($data), new InfoTab($data)]
                 : [new OverviewTab($data), new NotesTab($data)],
             $data->message,
             $timing,

@@ -4,9 +4,22 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Viewer;
 
+use App\SecureNotes\Data\NoteReview;
+use Closure;
+use Illuminate\Support\Facades\Date;
+use PhpTui\Term\KeyCode;
+use PhpTui\Tui\Style\Modifier;
+use PhpTui\Tui\Text\Line;
+use PhpTui\Tui\Text\Span;
+use TheVosCache\McpSuite\Common\Time\LocalTime;
+use TheVosCache\McpSuite\Tui\MarkdownRenderer;
+use TheVosCache\McpSuite\Tui\Theme;
+
 /**
- * What AIs wrote through this project and its write-linked spaces, waiting for the user: a new note, a change (with
- * a line diff against the last reviewed version), or a requested deletion. a approves, r reverts (asks).
+ * What AIs wrote through this project and its write-linked spaces, waiting for the user: a new note, a change, or a
+ * requested deletion, each with what changed since the last reviewed version. a approves (a requested deletion:
+ * deletes), r reverts (a new note goes, a changed one gets its reviewed version back, a deletion is called off), e edits
+ * and so approves, d deletes.
  */
 final class ReviewTab extends ViewerListTab
 {
@@ -17,7 +30,7 @@ final class ReviewTab extends ViewerListTab
 
     protected function listTitle(): string
     {
-        return 'Waiting for review';
+        return 'Waiting for your review ('.count($this->viewer->review).')';
     }
 
     protected function detailTitle(): string
@@ -25,60 +38,148 @@ final class ReviewTab extends ViewerListTab
         return 'What changed';
     }
 
+    protected function listWidth(): int
+    {
+        return 40;
+    }
+
     protected function empty(): string
     {
-        return 'Nothing waits for review.';
+        return "Nothing waits for your review.\n\nWhat an AI writes through this project (its notes, and notes of linked spaces with a write link) shows up here until you approve or revert it.";
     }
 
     protected function items(): array
     {
-        return array_map(function (array $note): string {
-            $review = $note['review'] ?? [];
-
-            return ($note['space'] === null ? '' : "[{$note['space']}] ").$note['path'].'  '.($review['status'] ?? '').' by '.($review['by'] ?? '?');
-        }, $this->viewer->review);
+        return array_map(fn (array $note): string => $this->where($note).' · '.$this->review($note)->label().' · '.$note['path'], $this->viewer->review);
     }
 
     protected function detail(): string
     {
-        $note = $this->viewer->review[$this->selected] ?? null;
-        if ($note === null) {
-            return '';
-        }
+        return '';
+    }
 
-        return implode("\n", array_map(function (mixed $line): string {
-            if (is_array($line)) {
-                $sign = match ($line['type'] ?? $line[0] ?? '') {
-                    'add', '+' => '+ ',
-                    'remove', '-' => '- ',
-                    default => '  ',
-                };
+    protected function detailKey(): string
+    {
+        $note = $this->note();
 
-                return $sign.((string) ($line['text'] ?? $line[1] ?? ''));
-            }
+        return $note === null ? '' : $note['id'].'|'.$this->review($note)->at;
+    }
 
-            return (string) $line;
-        }, $note['diff'] ?? []));
+    protected function detailLines(): Closure
+    {
+        $note = $this->note();
+
+        return fn (int $width): array => $note === null ? [] : $this->changeLines($note, $width);
     }
 
     protected function keys(): string
     {
-        return '↑↓ choose · a approve · r revert (asks) · Tab next tab · Esc lock';
+        return $this->viewer->review === [] ? 'Nothing to review.' : 'Up/Down select. a approves, r reverts, e edits (and approves), d deletes. PgUp/PgDn scroll.';
+    }
+
+    protected function codedKey(KeyCode $code): void
+    {
+        if ($code === KeyCode::Delete) {
+            $this->key('d');
+        }
     }
 
     protected function key(string $char): void
     {
-        $note = $this->viewer->review[$this->selected] ?? null;
+        $note = $this->note();
         if ($note === null) {
             return;
         }
-        $ref = array_filter(['id' => $note['id'], 'space' => $note['space']], fn (mixed $value): bool => $value !== null);
+        $ref = ['id' => $note['id'], ...($note['space'] === null ? [] : ['space' => $note['space']])];
+        $title = $this->titleOf($note);
+        $status = $this->review($note)->status;
         match ($char) {
-            'a' => $this->data->act('review.approve', $ref, "Approved {$note['path']}."),
-            'r' => $this->ask('Revert', "Undo what the AI did to {$note['path']}?", 'Revert', function () use ($ref, $note): void {
-                $this->data->act('review.revert', $ref, "Reverted {$note['path']}.");
+            'a' => $this->data->act('review.approve', $ref, $status === NoteReview::DELETE ? "Deleted '{$title}'." : "Approved '{$title}'."),
+            'r' => $this->ask('Revert', match ($status) {
+                NoteReview::NEW => "Revert the new note '{$title}'? It is deleted.",
+                NoteReview::DELETE => "Keep '{$title}'? The deletion is called off.",
+                default => "Put '{$title}' back as it was last reviewed? The AI's changes are lost.",
+            }, 'Revert', function () use ($ref, $title): void {
+                $this->data->act('review.revert', $ref, "Reverted '{$title}'.");
             }),
+            'e' => $this->editNote((string) $note['id'], $note['space']),
+            'd' => $this->mayWrite($note['space']) ? $this->ask('Delete note', "Delete '{$title}'? This cannot be undone.", 'Delete', function () use ($ref, $title): void {
+                $this->data->act('notes.delete', $ref, "Deleted '{$title}'.");
+            }) : null,
             default => null,
         };
+    }
+
+    protected function savedMessage(string $title): string
+    {
+        return "Saved and approved '{$title}'.";
+    }
+
+    /**
+     * @param  array<string, mixed>  $note
+     * @return list<Line>
+     */
+    private function changeLines(array $note, int $width): array
+    {
+        $markdown = new MarkdownRenderer;
+        $review = $this->review($note);
+        $lines = [
+            ...$markdown->plain($note['path'].' ('.$this->where($note).')', $width, Theme::accent()->addModifier(Modifier::BOLD)),
+            ...$markdown->plain(match ($review->status) {
+                NoteReview::NEW => 'New note',
+                NoteReview::CHANGED => 'Changed',
+                default => 'Deletion requested',
+            }.' by '.($review->by === '' ? 'an AI' : $review->by).', '.($review->at === '' ? 'date unknown' : LocalTime::format(Date::parse($review->at), 'Y-m-d H:i')).'.', $width, Theme::muted()),
+            Line::fromString(''),
+        ];
+        if ($review->status === NoteReview::DELETE) {
+            $lines = [...$lines, ...$markdown->plain('Approving deletes this note; reverting keeps it'.($review->previous === null ? '' : ' as last reviewed').'.', $width, Theme::danger()), Line::fromString('')];
+        }
+        foreach ($note['diff'] ?? [] as [$mark, $text]) {
+            $style = match ($mark) {
+                '+' => Theme::notice(),
+                '-' => Theme::danger(),
+                default => Theme::muted(),
+            };
+            foreach (mb_str_split($mark.' '.$text, max(1, $width)) as $part) {
+                $lines[] = Line::fromSpans(Span::styled($part, $style));
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function note(): ?array
+    {
+        return $this->viewer->review[$this->selected] ?? null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $note
+     */
+    private function review(array $note): NoteReview
+    {
+        return NoteReview::fromArray((array) $note['review']) ?? new NoteReview(NoteReview::CHANGED, '', '');
+    }
+
+    /**
+     * @param  array<string, mixed>  $note
+     */
+    private function where(array $note): string
+    {
+        return $note['space'] === null ? 'Project' : 'Space '.($this->viewer->space($note['space'])['name'] ?? $note['space']);
+    }
+
+    /**
+     * @param  array<string, mixed>  $note
+     */
+    private function titleOf(array $note): string
+    {
+        $path = explode('/', (string) $note['path']);
+
+        return (string) end($path);
     }
 }

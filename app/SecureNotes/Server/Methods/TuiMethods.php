@@ -10,6 +10,8 @@ use App\SecureNotes\Crypto\Handover\SealedHandover;
 use App\SecureNotes\Data\ContainerConfig;
 use App\SecureNotes\Enums\ContainerKind;
 use App\SecureNotes\Exceptions\DecryptionFailed;
+use App\SecureNotes\Server\Access\AccessToken;
+use App\SecureNotes\Server\Access\CodeBinding;
 use App\SecureNotes\Server\HeldContainer;
 use App\SecureNotes\Server\ServiceState;
 use TheVosCache\McpSuite\Service\Server\Call;
@@ -45,7 +47,7 @@ final readonly class TuiMethods implements Handler
             'lock' => $this->lock($call),
             'tui.activity' => $this->activity($call),
             'tui.code.renew' => $this->renew($call),
-            'tui.ai.list' => ['sessions' => array_map(fn ($binding): array => $binding->describe(), $this->state->codes->bindingsOf($call->connection->id))],
+            'tui.ai.list' => $this->aiSessions($call),
             'tui.ai.drop' => $this->drop($call),
             'tui.calls' => ['calls' => $this->state->recent->of($this->openedKey($call))],
             default => throw ServiceError::notFound("No method {$call->method}."),
@@ -196,6 +198,27 @@ final readonly class TuiMethods implements Handler
         }
 
         return $this->issued($call, $config);
+    }
+
+    /**
+     * Who reaches this viewer's container: the AI sessions bound to its code, and those with an access token the user
+     * approved for this project.
+     *
+     * @return array{sessions: list<array<string, mixed>>, tokens: list<array{client: string, until: string}>}
+     */
+    private function aiSessions(Call $call): array
+    {
+        $this->state->forgetExpired();
+        $opened = $call->connection->attributes[self::OPENED] ?? null;
+        $config = is_string($opened) ? $this->opened($call) : null;
+
+        return [
+            'sessions' => array_map(fn (CodeBinding $binding): array => $binding->describe(), $this->state->codes->bindingsOf($call->connection->id)),
+            'tokens' => array_values(array_map(
+                fn (AccessToken $token): array => ['client' => $token->client, 'until' => gmdate('Y-m-d\TH:i:s\Z', $token->expiresAt)],
+                array_filter($this->state->tokens, fn (AccessToken $token): bool => $token->projectId === $config?->id),
+            )),
+        ];
     }
 
     /**
