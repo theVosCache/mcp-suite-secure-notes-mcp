@@ -109,10 +109,9 @@ it('makes a project and links a space, through forms', function (): void {
     expect(collect($data->containers)->pluck('slug')->all())->toContain('docs', 'team');
 
     Keys::press($viewer, KeyCode::BackTab);
-    // The selected project (docs) fills the project field.
+    // The selected project (docs) is chosen, and the only space.
     Keys::type($viewer, 'l');
-    Keys::press($viewer, KeyCode::Tab);
-    Keys::type($viewer, 'team');
+    expect(Render::text($viewer->build(), 120))->toContain('Docs (docs)')->toContain('Team (team)');
     $submit();
     $viewer->tick();
 
@@ -144,6 +143,74 @@ it('renders its tabs at 80 columns', function (): void {
         expect(Render::text($viewer->build(), 80, 30))->not->toBe('');
         Keys::press($viewer, KeyCode::Tab);
     }
+});
+
+it('keeps the summary and whole rows on the Overview of a small terminal', function (): void {
+    $this->cli->call('container.create', ['name' => 'A project with quite a long name', 'kind' => 'project', 'protection' => 'none']);
+    $this->cli->call('container.create', ['name' => 'Team', 'kind' => 'space', 'protection' => 'none']);
+    changedAt('a-project-with-quite-a-long-name', ContainerKind::Project, '-11 months');
+    [$viewer] = dashboard($this);
+    $text = Render::text($viewer->build(), 80, 24);
+
+    expect($text)->toContain('Keyring: none yet.')->toContain('Open in a viewer now: 0')->toContain('Access: no requests waiting, 0 tokens active.')
+        ->toMatch('/> +A project with quite ?… 0 items/')->toMatch('/Team +0 items/')
+        ->toMatch('/A project.*… +Project +no password +0 items +changed 11 months ago/');
+});
+
+it('notices a viewer that opens or closes, which sends no event', function (): void {
+    $this->cli->call('container.create', ['name' => 'Acme', 'kind' => 'project', 'protection' => 'none']);
+    [$viewer, $data] = dashboard($this);
+    $later = function () use ($viewer, $data): string {
+        $loadedAt = new ReflectionProperty(DashboardData::class, 'loadedAt');
+        $loadedAt->setValue($data, $loadedAt->getValue($data) - 2.0);
+        $viewer->tick();
+
+        return Render::text($viewer->build(), 120, 34);
+    };
+    expect($later())->toContain('Open in a viewer now: 0')->not->toContain('● Acme');
+
+    $other = $this->svc->client('viewer');
+    $other->call('tui.open', ['kind' => 'project', 'slug' => 'acme']);
+    expect($later())->toContain('Open in a viewer now: 1')->toContain('● Acme');
+
+    $other->client->disconnect();
+    expect($later())->toContain('Open in a viewer now: 0')->not->toContain('● Acme');
+});
+
+it('says that a damaged keyring cannot be read, and does not offer to make one', function (): void {
+    file_put_contents(app(ContainerPaths::class)->keyring(), '{ broken');
+    [$viewer] = dashboard($this);
+    expect(Render::text($viewer->build(), 120, 34))->toContain('Keyring: keyring.json cannot be read.')->not->toContain('none yet. Create it');
+
+    Keys::press($viewer, KeyCode::BackTab);
+    Keys::type($viewer, 'c');
+    expect(Render::text($viewer->build(), 120, 34))->toContain('Put back a copy of the file from a backup.')->not->toContain('Make the keyring');
+});
+
+it('keeps the selected project when it moves in Recent activity', function (): void {
+    foreach (['Alpha' => '-1 hour', 'Beta' => '-2 hours'] as $name => $when) {
+        $this->cli->call('container.create', ['name' => $name, 'kind' => 'project', 'protection' => 'none']);
+        changedAt(strtolower($name), ContainerKind::Project, $when);
+    }
+    [$viewer, $data] = dashboard($this);
+    Keys::press($viewer, KeyCode::Left);
+    Keys::press($viewer, KeyCode::Down);
+    changedAt('beta', ContainerKind::Project, 'now');
+    $data->reload();
+    $viewer->tick();
+    expect($data->recent()[0]['slug'])->toBe('beta');
+    Keys::press($viewer, KeyCode::Enter);
+
+    expect((string) end($this->runner->ran)[4])->toContain("'project' 'beta'");
+});
+
+it('says what is missing when there is nothing to link', function (): void {
+    $this->cli->call('container.create', ['name' => 'Acme', 'kind' => 'project', 'protection' => 'none']);
+    [$viewer] = dashboard($this);
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, 'l');
+
+    expect($viewer->status()->text())->toBe('A link needs a project and a space: make the space first.');
 });
 
 /** Gives a container's files a date, so the last change is known. */
