@@ -53,6 +53,9 @@ final class ViewerData extends ScreenData
     /** When it last locked but stayed open, because another viewer holds the same space, as a timestamp. */
     public float $stayedOpenAt = 0.0;
 
+    /** Why the service did not lock it the last time it was asked; null when it did. */
+    public ?string $lockProblem = null;
+
     /** Whether the code is hidden in the header (for a shared screen). */
     public bool $codeHidden = false;
 
