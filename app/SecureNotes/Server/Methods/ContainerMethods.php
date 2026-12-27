@@ -162,6 +162,29 @@ final readonly class ContainerMethods implements Handler
     {
         $kind = ContainerKind::tryFrom($call->string('kind')) ?? throw ServiceError::invalid("'kind' is project or space.");
         $protection = Protection::tryFrom($call->string('protection')) ?? throw ServiceError::invalid("'protection' is none, keyring or own.");
+        $made = $protection === Protection::Own ? $this->alreadyMade($call, $kind) : null;
+        $template = $call->params['template'] ?? null;
+        $found = is_string($template) && $template !== '' && $kind === ContainerKind::Project
+            ? resolve(TemplateStore::class)->find($template) ?? throw ServiceError::notFound("There is no template '{$template}'.")
+            : null;
+        // Sent again: the rest is done once more, as the service may have stopped before it.
+        $config = $made ?? $this->store($call, $kind, $protection);
+        $applied = null;
+        if ($found instanceof ProjectTemplate) {
+            $applied = resolve(ApplyTemplate::class)->execute($config, $found);
+            $config = $applied['config'];
+            $this->state->held($config)?->session->updateConfig($config);
+        }
+        $this->changed($call, $config, 'created');
+
+        return ['container' => $this->describe($config), 'linked' => $applied['linked'] ?? [], 'missing' => $applied['missing'] ?? []];
+    }
+
+    /**
+     * Writes a new container with its protection.
+     */
+    private function store(Call $call, ContainerKind $kind, Protection $protection): ContainerConfig
+    {
         $config = $this->state->store()->prepare($call->string('name'), $kind);
 
         if ($protection === Protection::Keyring) {
@@ -177,16 +200,19 @@ final readonly class ContainerMethods implements Handler
         }
 
         $this->state->store()->create($config);
-        $applied = null;
-        $template = $call->params['template'] ?? null;
-        if (is_string($template) && $template !== '' && $kind === ContainerKind::Project) {
-            $found = resolve(TemplateStore::class)->find($template) ?? throw ServiceError::notFound("There is no template '{$template}'.");
-            $applied = resolve(ApplyTemplate::class)->execute($config, $found);
-            $config = $applied['config'];
-        }
-        $this->changed($call, $config, 'created');
 
-        return ['container' => $this->describe($config), 'linked' => $applied['linked'] ?? [], 'missing' => $applied['missing'] ?? []];
+        return $config;
+    }
+
+    /**
+     * The container an earlier send of this same call made, when its answer got lost: its unlock records, which are
+     * random, are the ones sent now.
+     */
+    private function alreadyMade(Call $call, ContainerKind $kind): ?ContainerConfig
+    {
+        $existing = $this->state->store()->resolve($call->string('name'), $kind);
+
+        return $existing?->protection === Protection::Own && $existing->ownEncryption()->toArray() === $this->encryptionFrom($call)->toArray() ? $existing : null;
     }
 
     /**

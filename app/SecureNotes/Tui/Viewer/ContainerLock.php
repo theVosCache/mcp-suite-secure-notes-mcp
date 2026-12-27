@@ -7,6 +7,7 @@ namespace App\SecureNotes\Tui\Viewer;
 use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
 use App\SecureNotes\Data\EncryptionConfig;
 use App\SecureNotes\Data\KeyringConfig;
+use App\SecureNotes\Enums\Protection;
 use App\SecureNotes\Tui\Lock\UnlocksWithRecords;
 use Closure;
 use RuntimeException;
@@ -39,6 +40,9 @@ final readonly class ContainerLock implements Lockable
 
     public function reason(): string
     {
+        if ($this->data->unsureChange !== null) {
+            return $this->unsureChange($this->data->unsureChange['target']);
+        }
         $minutes = max(1, intdiv($this->idleLockSeconds, 60));
 
         return match ($this->data->lockedBy) {
@@ -48,6 +52,21 @@ final readonly class ContainerLock implements Lockable
             default => $this->usesKeyring()
                 ? 'Enter the keyring password or the recovery key, or use your security key.'
                 : 'Enter its password or recovery key, or use your security key.',
+        };
+    }
+
+    /**
+     * What became of a protection change whose answer got lost: it decides which password opens this screen.
+     */
+    private function unsureChange(Protection $target): string
+    {
+        $new = $target === Protection::Own ? 'the new password, or the recovery key you wrote down' : 'the keyring password or its recovery key';
+
+        return match ($this->data->isChangeMade()) {
+            true => "The answer got lost, but the protection was changed to {$target->label()}. Enter {$new}.",
+            false => "The protection was not changed to {$target->label()}. It opens as before.",
+            null => "The connection was lost while the protection was changed to {$target->label()}. "
+                .($target === Protection::None ? 'When the service answers, it opens by itself if that was done.' : "If the old password fails, try {$new}."),
         };
     }
 

@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\SecureNotes\Tui\Dashboard;
 
 use App\SecureNotes\Client\OwnRecords;
+use App\SecureNotes\Containers\ContainerStore;
 use App\SecureNotes\Enums\ContainerKind;
 use App\SecureNotes\Tui\Format;
 use App\SecureNotes\Tui\Launch\Launcher;
 use App\SecureNotes\Tui\ListTab;
 use Closure;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use PhpTui\Term\KeyCode;
 use PhpTui\Tui\Extension\Core\Widget\GridWidget;
@@ -191,6 +193,25 @@ final class ContainersTab extends ListTab
             $form->clearSecrets();
 
             return $make();
+        }
+        // Before the recovery key is made and written down: the service would refuse it only after that.
+        $refused = match (true) {
+            Str::slug($params['name']) === '' => 'The name must contain letters or numbers.',
+            mb_strlen($params['name']) > ContainerStore::MAX_NAME_LENGTH => 'The name must not exceed '.ContainerStore::MAX_NAME_LENGTH.' characters.',
+            $template !== '' && ! in_array($template, array_column($this->dashboard->templates, 'slug'), true) => "There is no template '{$template}'.",
+            default => null,
+        };
+        if ($refused !== null) {
+            $this->dashboard->message->set($refused, true);
+
+            return false;
+        }
+        foreach ($this->dashboard->containers as $container) {
+            if ($container['kind'] === $params['kind'] && (strcasecmp((string) $container['name'], $params['name']) === 0 || $container['slug'] === Str::slug($params['name']))) {
+                $this->dashboard->message->set("There already is a {$params['kind']} '{$container['name']}'.", true);
+
+                return false;
+            }
         }
         $password = $form->value('password');
         $form->clearSecrets();

@@ -6,13 +6,14 @@ keyring, vaults per container, links between projects and spaces), with an MCP s
 or space and a CLI on one service. The notes side of mdvrc-v2 (`~/project/mdv/mdvrc-v2`, read-only reference) as a
 tool of its own. A sub-project of the mcp-suite workspace (`../../`, `theVosCache/mcp-suite-workspace`). Read its
 design `../../docs/secure-notes/plan/secure_notes.md` (the user's decisions) and its build plan `../../docs/secure-notes/build_plan/secure_notes/`
-(phases, start requirements, validation points; the service API in `service_api_v1.md`) before working here. The
+(phases, start requirements, validation points). The service API is in `service_api_v3.md` in
+`../../docs/secure-notes/build_plan/secure_notes_tui_parity/`; read both before working here. The
 suite's rules are in `../../docs/code_standards.md` and `../../docs/design_choices.md`.
 
 ## Working rules (from the user)
 - Commit and push only when asked. Conventional Commit messages.
-- One branch per build plan phase, off `master`, with a pull request into `master`; merged only after Codex approved
-  it on the local aibus bus.
+- One branch per build plan phase, off `master`, with a pull request into `master`; merged only after it was
+  reviewed and approved by someone who did not write it (user, 2026-12-27).
 - Short, plain answers. Say what was verified and what was not.
 - No secrets in config files, docs, logs, answers or events. No password, recovery key or key in an answer, an event,
   a log line or a test's output; no note text in an event or a log line.
@@ -39,7 +40,7 @@ app/SecureNotes/
                 (`Access/`), the call log and service log (`Logs/`)
   Mcp/          the MCP server (`securenotes mcp`): the session, the tool list, the tools (`Tools/`)
   Tui/          the dashboard (`Dashboard/`), the project and space viewers (`Viewer/`), opening a viewer from the
-                dashboard (`Launch/`), shared screen data and backend
+                dashboard (`Launch/`), what their lock screens share (`Lock/`), shared screen data and backend
   Client/       the client half of unlocking and keyring changes (the password stays in the client's process)
   Crypto/       CryptoService (all libsodium calls), vaults (`Vault/`), the keyring (`Keyring/`), unlock records and
                 FIDO2 (`Unlock/`), the sealed handover (`Handover/`)

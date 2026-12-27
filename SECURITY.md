@@ -13,7 +13,8 @@ security expert.** A **design-only review by a fresh Claude subagent** (no conte
 fixed and the other findings are listed in section 9.
 Built: phases 1 to 8 of the build plan (the crypto, the service, containers, links, unlocking, the notes, review and
 project info in the service, the MCP server, the dashboard, the container viewers, access tokens and the release),
-and the viewer code rework (0.2.0: an AI reaches an open viewer only with its code).
+the viewer code rework (0.2.0: an AI reaches an open viewer only with its code), and the lock screens and new tabs of
+0.4.0, each pull request reviewed by a fresh Claude session (not a security audit).
 
 Code to read alongside this page (all under `app/SecureNotes/`): `Crypto/CryptoService.php`, `Crypto/Vault/*`,
 `Crypto/Keyring/*`, `Crypto/Unlock/*`, `Crypto/Handover/*`, `Containers/*`, `Server/*`, `Client/*`.
@@ -249,7 +250,9 @@ has open only with that viewer's code.
 picks its project or space (`session.use`: with a viewer's code, above, or by slug with an access token, 8a); it reads the project's linked spaces that are unlocked and
 writes one only with a write link, checked on every call with the link as it is then. What an AI writes through a
 project is stored as unreviewed (inside the encrypted note) until the user approves it in the project's TUI; an AI's
-delete of a reviewed note only asks. Every AI write passes the fixed checks (`NoteChecks`: secrets, steering text,
+delete of a reviewed note only asks. The user decides only about what was on screen: approving and reverting
+name the version that was shown (a hash of the note with its review), and the service refuses when it changed since. The
+screens draw no control characters, so an AI's text cannot steer the terminal or hide text there. Every AI write passes the fixed checks (`NoteChecks`: secrets, steering text,
 exact duplicates) and is refused, not stored, when one matches; the patterns catch common shapes only. A note an AI
 writes straight on a space (no review) is marked with that AI's name (`written_by_ai`, inside the encrypted note) until
 the user changes it, so a later reader knows the text came from an AI (security review F3); the skill and the server
@@ -262,9 +265,17 @@ proposed value in full before either; it is saved only if the info did not chang
 kinds only, never note text.
 
 **The TUIs** (phase 6): a container TUI asks for the password on its own lock screen, unlocks in its process and
-hands over only seals (above); what was typed is overwritten with `sodium_memzero` and the form cleared right after.
+hands over only seals (above); what was typed is overwritten with `sodium_memzero` right after. The lock screen (the TUI
+package's, 0.5.0) also asks for a security key's **PIN**, in the same process: it is handed to the key's tool for that one
+attempt, never sent to the service, and overwritten when the attempt ends, whether it worked or not. PHP makes copies
+while someone types, so this shortens how long a secret is in memory and does not promise that no copy is left. A viewer
+locks itself after the idle time (AI calls count as activity, as in the service). Its Settings tab changes the project's
+protection: it asks for the current password again and checks it in its own process. That stops someone at an open
+screen, not a program: to the service an open container is open. The screens show a new recovery key before the change is
+sent and go on only when its last 8 characters were typed. A protection change also ends the project's access tokens. A viewer connection may change only what it has open.
 It shows its code at the top right while unlocked (a key hides it), lists the AI sessions that use it, and can drop
-one or make a new code. Esc locks the container in the service; quitting, a killed terminal or a closed window ends its connection, which
+one or make a new code. Esc locks the container in the service (a space another viewer holds
+too stays open and readable in this viewer, without a code, until the last viewer that holds it locks or closes); quitting, a killed terminal or a closed window ends its connection, which
 locks it. The dashboard's lock is a screen lock, as in mdvrc: it checks the keyring credentials on a copy of
 `keyring.json` (unlocked and wiped at once) and holds nothing. Opening a container TUI from the dashboard starts a new
 process (`securenotes <kind> <slug>`, with the home folder on its command line, no secrets).
@@ -316,7 +327,7 @@ Decision 9: mdvrc's model, with the keys sent per call.
   gives the viewer's code (decision 11 of the viewer code rework). What an AI
   writes through the project is unreviewed and checked, as always; the project's own notes and info are never written
   with a token. The call log marks such calls with the token's id; the keys are never logged.
-- **Ending.** At its end time, when the user revokes it in the dashboard, or when the MCP connection goes away, the
+- **Ending.** At its end time, when the user revokes it in the dashboard, when the project's protection changes, or when the MCP connection goes away, the
   token is dropped and calls with its keys are refused; the MCP process wipes its keys when a call is refused that way
   and when it exits.
 

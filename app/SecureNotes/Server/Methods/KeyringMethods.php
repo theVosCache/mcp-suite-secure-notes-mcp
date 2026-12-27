@@ -99,6 +99,10 @@ final readonly class KeyringMethods implements Handler
         }
 
         $current = self::current();
+        if (is_array($current['keyring']) && $current['keyring'] === $new->toArray()) {
+            // Sent again after its answer got lost: it is stored already.
+            return ['keyring' => ['id' => $new->id, 'policy' => self::policy($new)], 'hash' => $current['hash']];
+        }
         $hash = $call->params['hash'] ?? null;
         if ($hash !== $current['hash']) {
             throw new ServiceError('conflict', $current['hash'] === null

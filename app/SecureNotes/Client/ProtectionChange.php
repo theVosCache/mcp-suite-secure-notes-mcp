@@ -90,6 +90,19 @@ final readonly class ProtectionChange
     }
 
     /**
+     * Whether a container has the protection a change asked for. The kind alone does not tell for an own password: it
+     * may be another password's, so its records must be the ones that were sent.
+     *
+     * @param  array<string, mixed>  $config  the container's config now
+     * @param  array<string, mixed>|null  $encryption  the records that were sent, for an own password
+     */
+    public static function isMade(array $config, Protection $target, ?array $encryption): bool
+    {
+        return ($config['protection'] ?? null) === $target->value
+            && ($target !== Protection::Own || ($encryption !== null && ($config['encryption'] ?? null) === $encryption));
+    }
+
+    /**
      * @param  array<string, mixed>  $change
      * @return int how many access tokens ended with it
      */

@@ -44,7 +44,10 @@ final readonly class ApplyTemplate
                 continue;
             }
 
-            $this->link->execute($config, $space, LinkMode::Read);
+            // Linked already when a create is sent again.
+            if ($space->linkFor($config->id) === null) {
+                $this->link->execute($config, $space, LinkMode::Read);
+            }
             $linked[] = $space->name;
         }
 

@@ -34,7 +34,8 @@ versioning.
 - The dashboard reads everything again every 2 seconds, so it shows a viewer that opened or closed. It says so when
   `keyring.json` cannot be read, the forms for links name the projects or spaces there are, and denying an access request
   asks first.
-- The service answers API version 3 only. `securenotes self-update` replaces every part at once.
+- The service answers API version 3 only. `securenotes self-update` replaces the program at once; after it, close and open
+  again every viewer and the dashboard, and restart AI sessions, as they still run the old version.
 - CI runs on the runner the repository's `CI_RUNNER` variable names.
 - Approving and reverting in the Review tab works only on the version that was on screen (`review.list` gives a
   `version`, which `review.approve` and `review.revert` ask for): a note an AI changes meanwhile is shown again first.
@@ -42,12 +43,18 @@ versioning.
 - A list keeps its selected item when rows are added or removed above it.
 - The dashboard and Settings show a new recovery key before anything is made or changed, and go on only when you typed
   its last 8 characters.
+- When the answer to a protection change gets lost, the viewer (or its lock screen) says whether the change was made.
+- `container.create` refuses an unknown template before it makes the project. Making a project with its own password, or
+  changing the keyring, may be sent again after a lost answer.
 - Changing a project's protection ends its access tokens: they held the old key.
 - Deleting a note in a viewer is refused when it changed after the question came up.
 - A linked space is found by its slug first, and by its name only when no slug matches.
 - A wrong PIN is tried on one security key only, also when more keys are set up: a key allows only a few wrong PINs.
 - An unlock fails, and locks again, when the notes cannot be read; before, the viewer opened without notes.
 - The TUI package is 0.5.0, which has the lock screen.
+
+### Security
+- Guzzle 7.19.1, CommonMark 2.11.5 and Carbon 3.17.0, which fix known vulnerabilities.
 
 ## [0.3.0] - 2026-12-19
 

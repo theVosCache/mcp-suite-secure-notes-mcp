@@ -2,7 +2,8 @@
 
 `securenotes` keeps encrypted notes in **projects** and **spaces**. A space holds shared knowledge and can be linked
 to several projects, read-only or writable. Everything is encrypted at rest with libsodium, opened with a keyring
-password, a recovery key or a security key. An AI uses it through the MCP server (`securenotes mcp`); you through the
+password or a recovery key (security keys can open it too, but nothing adds one yet). An AI uses it through the MCP
+server (`securenotes mcp`); you through the
 dashboard, a viewer per project or space, and the CLI. One service per user owns the data; the first command or MCP
 call starts it, and it holds a container's key only while you have that container open.
 
@@ -16,7 +17,8 @@ Download the `securenotes` PHAR from the latest release, put it on your `PATH` (
 securenotes setup
 ```
 
-Updates: `securenotes self-update` (it stops the service, which locks everything; unlock again in the TUIs).
+Updates: `securenotes self-update` (it stops the service, which locks everything). Then close and open again every
+viewer and the dashboard, and restart your AI sessions: they still run the old version.
 
 A release is made by pushing a version tag (such as `0.1.0`) on master: the release workflow tests, builds the PHAR,
 publishes it with that version's section of `CHANGELOG.md`, and commits the raised build number back.
@@ -34,6 +36,35 @@ that project (and its linked spaces) or space; the code ends when the viewer loc
 the new one. In the viewer's Overview tab you see which AI sessions use it, drop one (`d`) or make a new code (`c`);
 `h` hides the code on a shared screen. Dropping a session cuts off only that one; the code keeps working for the
 others. For access to a project without its viewer, approve an AI's access request in the dashboard.
+
+### The screens
+Every screen opens on a lock screen when there is something to unlock: type the password or a recovery key, or press Enter
+on an empty field (or Ctrl+K) for a security key (nothing adds one yet). When the key wants its PIN, the lock screen asks
+for it. Tab and Shift+Tab switch tabs; Esc or Ctrl+L locks, Esc twice quits, and a screen left alone locks itself
+(`SECURENOTES_IDLE_LOCK_SECONDS`, 30 minutes by default). A space that a project's viewer also has open
+stays open on your screen; only its code ends.
+
+A new recovery key is shown before anything is made or changed: write it down and type its last 8 characters to go on.
+
+`securenotes dashboard`:
+
+| Tab | What | Keys |
+|---|---|---|
+| Overview | the keyring, projects and spaces, what changed last | Left/Right pick a list, `o` or Enter opens a viewer |
+| Projects, Spaces | one list each (`●` is open in a viewer) with its details | `n` new, `r` rename, `l` link, `u` unlink, `w` read/write, `d` delete, `o` or Enter opens a viewer |
+| Access, Templates, Security | AI access requests, project templates, the keyring and its password | in the status line |
+
+`securenotes project <name>` and `securenotes space <name>`:
+
+| Tab | What | Keys |
+|---|---|---|
+| Overview | a summary, which AI sessions reach it, what AIs did in this session, and a project's info | `h`, `c`, `d` (above), PgUp/PgDn scroll the info |
+| Notes | a folder tree with a preview; `▦` is a table, `◆` waits for review | `n` note, `t` table, `e` or Enter edits, `d` deletes, `m` raw text, `f` hides the tree, `[` `]` and `w` for tables |
+| Spaces (project) | the linked spaces; their notes open inside the tab | Enter opens (and unlocks) one, Esc goes back |
+| Review (project) | what AIs wrote and you did not approve yet | `a` approve, `r` revert, `e` edit, `d` delete |
+| Notes Index | exactly what an AI reads with `notes_index` | `r` raw JSON |
+| Project info (project) | the fields of its template, and AIs' requests to change them | `e` or Enter fills in, `d` empties, `v` reads a request |
+| Settings (project) | name, template, protection and linked spaces | Enter changes, `d` unlinks a space |
 
 ## Use it from Claude Code
 

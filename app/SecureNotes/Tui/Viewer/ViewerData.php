@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Viewer;
 
+use App\SecureNotes\Client\ProtectionChange;
 use App\SecureNotes\Client\Unlocker;
+use App\SecureNotes\Enums\Protection;
 use App\SecureNotes\Tui\ApiBackend;
 use App\SecureNotes\Tui\Backend;
 use App\SecureNotes\Tui\ScreenData;
@@ -65,6 +67,17 @@ final class ViewerData extends ScreenData
     /** Why the service did not lock it the last time it was asked; null when it did. */
     public ?string $lockProblem = null;
 
+    /**
+     * A protection change whose answer got lost with the connection, until the viewer is open again: the lock screen
+     * says what became of it.
+     *
+     * @var array{target: Protection, encryption: array<string, mixed>|null}|null
+     */
+    public ?array $unsureChange = null;
+
+    /** How often the connection to the service was lost. */
+    public int $connectionsLost = 0;
+
     /** Whether the code is hidden in the header (for a shared screen). */
     public bool $codeHidden = false;
 
@@ -72,6 +85,9 @@ final class ViewerData extends ScreenData
     private const float CALLS_EVERY_SECONDS = 5.0;
 
     private float $lastActivity = 0.0;
+
+    /** Whether the code went with a lost connection: the service gives a connection its code only once. */
+    private bool $codeLost = false;
 
     private float $callsReadAt = 0.0;
 
@@ -202,6 +218,18 @@ final class ViewerData extends ScreenData
         return $this->protection() !== 'none';
     }
 
+    /**
+     * Whether the change in doubt was made, as the service last told; null when it has not answered since.
+     */
+    public function isChangeMade(): ?bool
+    {
+        if ($this->unsureChange === null || $this->problem !== null) {
+            return null;
+        }
+
+        return ProtectionChange::isMade($this->opened['container']['config'], $this->unsureChange['target'], $this->unsureChange['encryption']);
+    }
+
     public function isLocked(): bool
     {
         return (bool) ($this->opened['container']['locked'] ?? true);
@@ -283,6 +311,8 @@ final class ViewerData extends ScreenData
                 $this->lockedBy = 'connection';
                 // A new service run knows nothing of the old code.
                 $this->unlocker->forgetCode();
+                $this->codeLost = true;
+                $this->connectionsLost++;
                 $this->message->set('The connection to the service was lost; opening it again.', true);
             }
             $data = (array) ($event['data'] ?? []);
@@ -325,8 +355,18 @@ final class ViewerData extends ScreenData
             $this->tokens = [];
             $this->calls = [];
             $this->keyring = $this->protection() === 'keyring' ? $this->backend->call('keyring.get')['keyring'] : null;
+            $this->codeLost = false;
 
             return;
+        }
+        if ($this->codeLost && $this->unlocker->code === null) {
+            $this->unlocker->renewCode();
+        }
+        $this->codeLost = false;
+        if ($this->unsureChange !== null) {
+            $label = $this->unsureChange['target']->label();
+            $this->message->set(ProtectionChange::isMade($this->opened['container']['config'], $this->unsureChange['target'], $this->unsureChange['encryption']) ? "The protection was changed to: {$label}." : "The protection was not changed to: {$label}.");
+            $this->unsureChange = null;
         }
         $this->callsReadAt = microtime(true);
         $this->take($this->backend->call('tui.ai.list'));

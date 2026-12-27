@@ -3,10 +3,14 @@
 declare(strict_types=1);
 
 use App\SecureNotes\Client\KeyringEditor;
+use App\SecureNotes\Client\OwnRecords;
 use App\SecureNotes\Containers\ContainerPaths;
 use App\SecureNotes\Containers\ContainerStore;
 use App\SecureNotes\Crypto\CryptoService;
+use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
+use App\SecureNotes\Data\ProjectTemplate;
 use App\SecureNotes\Enums\ContainerKind;
+use App\SecureNotes\Templates\TemplateStore;
 use App\SecureNotes\Tui\Dashboard\DashboardData;
 use App\SecureNotes\Tui\Dashboard\DashboardScreen;
 use App\SecureNotes\Tui\Launch\Launcher;
@@ -16,6 +20,7 @@ use PhpTui\Term\KeyCode;
 use PhpTui\Term\KeyModifiers;
 use Tests\Support\InProcess;
 use Tests\Support\InProcessBackend;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
 use TheVosCache\McpSuite\Tui\Testing\Keys;
 use TheVosCache\McpSuite\Tui\Testing\Render;
 
@@ -102,6 +107,64 @@ it('makes a project with its own password only after its recovery key is confirm
     typeRecoveryKey($viewer);
     $viewer->tick();
     expect($data->containers[0])->toMatchArray(['slug' => 'vault', 'protection' => 'own'])->and($viewer->activeTab()->isEditing())->toBeFalse();
+
+    // A name that is taken is refused before a key is made.
+    $fill();
+    expect($data->message->text())->toBe("There already is a project 'Vault'.")->and(Render::text($viewer->build(), 120))->not->toContain('Recovery key: write');
+});
+
+it('refuses an empty name or an unknown template before it shows a recovery key', function (string $name, string $template, string $says): void {
+    [$viewer, $data] = dashboard($this);
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, 'n');
+    Keys::type($viewer, $name);
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::press($viewer, KeyCode::Right);
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, 'own password');
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, $template);
+    $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+
+    expect($data->message->text())->toBe($says)->and(Render::text($viewer->build(), 120))->not->toContain('Recovery key: write')
+        ->and($this->cli->call('container.list')['containers'])->toBe([]);
+})->with([
+    ['', '', 'The name must contain letters or numbers.'],
+    ['!!', '', 'The name must contain letters or numbers.'],
+    [str_repeat('a', 121), '', 'The name must not exceed 120 characters.'],
+    ['Vault', 'typo', "There is no template 'typo'."],
+]);
+
+it('makes nothing for an unknown template, and answers a create or keyring that is sent again', function (): void {
+    expect(fn () => $this->cli->call('container.create', ['name' => 'Acme', 'kind' => 'project', 'protection' => 'none', 'template' => 'typo']))->toThrow(ServiceError::class, "There is no template 'typo'.")
+        ->and($this->cli->call('container.list')['containers'])->toBe([]);
+
+    $create = function (string $password): array {
+        $records = OwnRecords::make($password);
+
+        return ['name' => 'Vault', 'kind' => 'project', 'protection' => 'own', 'encryption' => $records['encryption'], 'keypair' => $records['keypair']];
+    };
+    $first = $create('own password');
+    $made = $this->cli->call('container.create', $first);
+    expect($this->cli->call('container.create', $first)['container'])->toBe($made['container'])
+        ->and(fn () => $this->cli->call('container.create', $create('own password')))->toThrow(ServiceError::class, 'already exists')
+        ->and($this->cli->call('container.list')['containers'])->toHaveCount(1);
+
+    // Sent again after the service stopped halfway: the template and its links still come.
+    $this->cli->call('container.create', ['name' => 'Team', 'kind' => 'space', 'protection' => 'none']);
+    $template = app(TemplateStore::class)->create('Shop');
+    app(TemplateStore::class)->save(new ProjectTemplate($template->slug, $template->name, $template->description, links: ['team', 'gone']));
+    for ($i = 0; $i < 2; $i++) {
+        expect($this->cli->call('container.create', [...$first, 'template' => $template->slug]))->toMatchArray(['linked' => ['Team'], 'missing' => ['gone']])
+            ->and(app(ContainerStore::class)->find('vault')->template())->toBe($template->slug);
+    }
+
+    (new KeyringEditor($this->cli))->create('keyring password');
+    (new KeyringEditor($this->cli))->changePassword(UnlockCredentials::typed('keyring password'), 'a new password');
+    $sent = array_values(array_filter($this->cli->sent, fn (string $line): bool => str_contains($line, 'keyring.replace')));
+    $again = fn (string $line): array => $this->cli->call('keyring.replace', json_decode($line, true)['params']);
+    expect($again($sent[1])['hash'])->toBe($this->cli->call('keyring.get')['hash'])
+        ->and(fn () => $again($sent[0]))->toThrow(ServiceError::class, 'changed since it was read');
 });
 
 it('starts locked with a keyring, opens with its password, and holds nothing', function (): void {
