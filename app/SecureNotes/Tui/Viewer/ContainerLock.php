@@ -63,9 +63,10 @@ final readonly class ContainerLock implements Lockable
         $new = $target === Protection::Own ? 'the new password, or the recovery key you wrote down' : 'the keyring password or its recovery key';
 
         return match ($this->data->isChangeMade()) {
-            true => "The connection was lost, but the protection was changed to {$target->label()}. Enter {$new}.",
-            false => "The connection was lost, and the protection was not changed to {$target->label()}. It opens as before.",
-            null => "The connection was lost while the protection was changed to {$target->label()}. If the old password fails, try {$new}.",
+            true => "The answer got lost, but the protection was changed to {$target->label()}. Enter {$new}.",
+            false => "The protection was not changed to {$target->label()}. It opens as before.",
+            null => "The connection was lost while the protection was changed to {$target->label()}. "
+                .($target === Protection::None ? 'When the service answers, it opens by itself if that was done.' : "If the old password fails, try {$new}."),
         };
     }
 

@@ -8,7 +8,9 @@ use App\SecureNotes\Containers\ContainerPaths;
 use App\SecureNotes\Containers\ContainerStore;
 use App\SecureNotes\Crypto\CryptoService;
 use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
+use App\SecureNotes\Data\ProjectTemplate;
 use App\SecureNotes\Enums\ContainerKind;
+use App\SecureNotes\Templates\TemplateStore;
 use App\SecureNotes\Tui\Dashboard\DashboardData;
 use App\SecureNotes\Tui\Dashboard\DashboardScreen;
 use App\SecureNotes\Tui\Launch\Launcher;
@@ -147,6 +149,15 @@ it('makes nothing for an unknown template, and answers a create or keyring that 
     expect($this->cli->call('container.create', $first)['container'])->toBe($made['container'])
         ->and(fn () => $this->cli->call('container.create', $create('own password')))->toThrow(ServiceError::class, 'already exists')
         ->and($this->cli->call('container.list')['containers'])->toHaveCount(1);
+
+    // Sent again after the service stopped halfway: the template and its links still come.
+    $this->cli->call('container.create', ['name' => 'Team', 'kind' => 'space', 'protection' => 'none']);
+    $template = app(TemplateStore::class)->create('Shop');
+    app(TemplateStore::class)->save(new ProjectTemplate($template->slug, $template->name, $template->description, links: ['team', 'gone']));
+    for ($i = 0; $i < 2; $i++) {
+        expect($this->cli->call('container.create', [...$first, 'template' => $template->slug]))->toMatchArray(['linked' => ['Team'], 'missing' => ['gone']])
+            ->and(app(ContainerStore::class)->find('vault')->template())->toBe($template->slug);
+    }
 
     (new KeyringEditor($this->cli))->create('keyring password');
     (new KeyringEditor($this->cli))->changePassword(UnlockCredentials::typed('keyring password'), 'a new password');

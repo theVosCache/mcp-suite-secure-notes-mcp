@@ -163,13 +163,28 @@ final readonly class ContainerMethods implements Handler
         $kind = ContainerKind::tryFrom($call->string('kind')) ?? throw ServiceError::invalid("'kind' is project or space.");
         $protection = Protection::tryFrom($call->string('protection')) ?? throw ServiceError::invalid("'protection' is none, keyring or own.");
         $made = $protection === Protection::Own ? $this->alreadyMade($call, $kind) : null;
-        if ($made instanceof ContainerConfig) {
-            return ['container' => $this->describe($made), 'linked' => [], 'missing' => []];
-        }
         $template = $call->params['template'] ?? null;
         $found = is_string($template) && $template !== '' && $kind === ContainerKind::Project
             ? resolve(TemplateStore::class)->find($template) ?? throw ServiceError::notFound("There is no template '{$template}'.")
             : null;
+        // Sent again: the rest is done once more, as the service may have stopped before it.
+        $config = $made ?? $this->store($call, $kind, $protection);
+        $applied = null;
+        if ($found instanceof ProjectTemplate) {
+            $applied = resolve(ApplyTemplate::class)->execute($config, $found);
+            $config = $applied['config'];
+            $this->state->held($config)?->session->updateConfig($config);
+        }
+        $this->changed($call, $config, 'created');
+
+        return ['container' => $this->describe($config), 'linked' => $applied['linked'] ?? [], 'missing' => $applied['missing'] ?? []];
+    }
+
+    /**
+     * Writes a new container with its protection.
+     */
+    private function store(Call $call, ContainerKind $kind, Protection $protection): ContainerConfig
+    {
         $config = $this->state->store()->prepare($call->string('name'), $kind);
 
         if ($protection === Protection::Keyring) {
@@ -185,14 +200,8 @@ final readonly class ContainerMethods implements Handler
         }
 
         $this->state->store()->create($config);
-        $applied = null;
-        if ($found instanceof ProjectTemplate) {
-            $applied = resolve(ApplyTemplate::class)->execute($config, $found);
-            $config = $applied['config'];
-        }
-        $this->changed($call, $config, 'created');
 
-        return ['container' => $this->describe($config), 'linked' => $applied['linked'] ?? [], 'missing' => $applied['missing'] ?? []];
+        return $config;
     }
 
     /**

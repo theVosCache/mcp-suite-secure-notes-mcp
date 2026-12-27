@@ -15,6 +15,7 @@ use App\SecureNotes\Enums\Protection;
 use App\SecureNotes\Server\Access\AccessToken;
 use App\SecureNotes\Tui\ApiBackend;
 use App\SecureNotes\Tui\Backend;
+use App\SecureNotes\Tui\Viewer\ContainerLock;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
 use PhpTui\Term\Event\CharKeyEvent;
@@ -429,8 +430,15 @@ it('says on the lock screen what became of a change when the connection was lost
     expect($viewer->showsLockScreen())->toBeFalse()->and($data->unsureChange)->toBeNull();
 })->with([
     'made' => [true, 'the protection was changed to own password. Enter the new password, or the recovery key you wrote down.', 'own password'],
-    'not made' => [false, 'the protection was not changed to own password. It opens as before.', 'keyring password'],
+    'not made' => [false, 'The protection was not changed to own password. It opens as before.', 'keyring password'],
 ]);
+
+it('asks for no password while it is unsure of a change to "no password"', function (): void {
+    [$viewer, $data] = settingsOf($this, PROTECTION);
+    $data->unsureChange = ['target' => Protection::None, 'encryption' => null];
+    $data->problem = 'The service did not answer.';
+    expect((new ContainerLock($data, 1800))->reason())->toContain('it opens by itself if that was done')->not->toContain('try the keyring');
+});
 
 it('keeps a code for the AI when the answer to "no password" got lost with the connection', function (): void {
     [$viewer, $data] = droppingConnection($this, made: true);

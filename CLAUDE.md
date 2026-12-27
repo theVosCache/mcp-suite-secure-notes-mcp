@@ -12,8 +12,8 @@ suite's rules are in `../../docs/code_standards.md` and `../../docs/design_choic
 
 ## Working rules (from the user)
 - Commit and push only when asked. Conventional Commit messages.
-- One branch per build plan phase, off `master`, with a pull request into `master`; merged only after Codex approved
-  it on the local aibus bus.
+- One branch per build plan phase, off `master`, with a pull request into `master`; merged only after it was
+  reviewed and approved by someone who did not write it (user, 2026-12-27).
 - Short, plain answers. Say what was verified and what was not.
 - No secrets in config files, docs, logs, answers or events. No password, recovery key or key in an answer, an event,
   a log line or a test's output; no note text in an event or a log line.
