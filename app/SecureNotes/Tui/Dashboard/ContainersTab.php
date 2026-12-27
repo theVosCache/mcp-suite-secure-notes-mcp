@@ -80,8 +80,9 @@ final class ContainersTab extends ListTab
             "{$c['name']} ({$c['slug']})",
             'Protection: '.Format::protection($c['protection']).($c['protection'] === 'none' ? '' : ($c['locked'] ? ', locked now' : ', unlocked now')),
             'Items: '.$c['items'].', last change '.Format::ago($c['changed_at']),
-            ($this->kind === ContainerKind::Space ? 'Projects: ' : 'Spaces: ').($linked === [] ? 'none' : implode(', ', $linked)),
             $c['tui'] ? 'Open in a viewer now.' : 'Not open in a viewer.',
+            // Last: many links may not fit.
+            ($this->kind === ContainerKind::Space ? 'Projects: ' : 'Spaces: ').($linked === [] ? 'none' : implode(', ', $linked)),
         ]);
     }
 
@@ -121,13 +122,7 @@ final class ContainersTab extends ListTab
                 (new Form("Rename {$c['name']}", 'Only the name changes; the slug stays.'))->text('name', 'Name', (string) $c['name']),
                 fn (Form $form): bool => $this->change('container.rename', ['kind' => $c['kind'], 'slug' => $c['slug'], 'name' => trim($form->value('name'))], 'Renamed it.'),
             ),
-            'l' => $this->openForm(
-                (new Form('Link a space to a project', 'Read only by default.'))
-                    ->text('project', 'Project slug', $c !== null && $this->kind === ContainerKind::Project ? (string) $c['slug'] : '')
-                    ->text('space', 'Space slug', $c !== null && $this->kind === ContainerKind::Space ? (string) $c['slug'] : '')
-                    ->choice('mode', 'Mode', ['read' => 'read only', 'write' => 'read and write']),
-                fn (Form $form): bool => $this->change('container.link', ['project' => trim($form->value('project')), 'space' => trim($form->value('space')), 'mode' => $form->value('mode')], 'Linked.'),
-            ),
+            'l' => $this->link($c),
             'u', 'w' => $this->linkChange($char, $c),
             'd' => $c === null ? null : $this->ask('Delete', "Delete {$c['kind']} {$c['name']} and all its notes? This cannot be undone.", 'Delete', function () use ($c): void {
                 $this->openForm(
@@ -137,6 +132,32 @@ final class ContainersTab extends ListTab
             }),
             default => null,
         };
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $c
+     */
+    private function link(?array $c): void
+    {
+        $named = fn (array $containers): array => array_combine(
+            array_column($containers, 'slug'),
+            array_map(fn (array $container): string => "{$container['name']} ({$container['slug']})", $containers),
+        );
+        $projects = $named($this->dashboard->projects());
+        $spaces = $named($this->dashboard->spaces());
+        if ($projects === [] || $spaces === []) {
+            $this->dashboard->message->set('A link needs a project and a space: make the '.($projects === [] ? 'project' : 'space').' first.', true);
+
+            return;
+        }
+        $slug = $c === null ? null : (string) $c['slug'];
+        $this->openForm(
+            (new Form('Link a space to a project', 'Read only by default.'))
+                ->choice('project', 'Project', $projects, $this->kind === ContainerKind::Project ? $slug : null)
+                ->choice('space', 'Space', $spaces, $this->kind === ContainerKind::Space ? $slug : null)
+                ->choice('mode', 'Mode', ['read' => 'read only', 'write' => 'read and write']),
+            fn (Form $form): bool => $this->change('container.link', ['project' => $form->value('project'), 'space' => $form->value('space'), 'mode' => $form->value('mode')], 'Linked.'),
+        );
     }
 
     private function createForm(): Form

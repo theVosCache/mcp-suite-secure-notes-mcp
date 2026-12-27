@@ -43,11 +43,19 @@ final class SecurityTab extends ListTab
 
     protected function items(): array
     {
-        return [$this->dashboard->keyring === null ? 'No keyring yet' : 'Keyring ('.$this->dashboard->policy.')'];
+        return [match (true) {
+            $this->dashboard->keyringDamaged => 'Keyring (cannot be read)',
+            $this->dashboard->keyring === null => 'No keyring yet',
+            default => 'Keyring ('.$this->dashboard->policy.')',
+        }];
     }
 
     protected function detail(): string
     {
+        if ($this->dashboard->keyringDamaged) {
+            return 'keyring.json cannot be read, so nothing here can change it. Put back a copy of the file from a backup.';
+        }
+
         return $this->dashboard->keyring === null
             ? "There is no keyring yet. c makes one: one password for every project and space on it.\nA recovery key is shown once."
             : "Unlocks with: {$this->dashboard->policy}.\np changes the password (no project or space is touched).";
@@ -55,6 +63,10 @@ final class SecurityTab extends ListTab
 
     protected function keys(): string
     {
+        if ($this->dashboard->keyringDamaged) {
+            return 'Tab next tab';
+        }
+
         return $this->dashboard->keyring === null ? 'c make the keyring · Tab next tab' : 'p change the password · Tab next tab';
     }
 
@@ -62,7 +74,7 @@ final class SecurityTab extends ListTab
     {
         $editor = new KeyringEditor($this->dashboard->backend);
         match (true) {
-            $char === 'c' && $this->dashboard->keyring === null => $this->openForm(
+            $char === 'c' && $this->dashboard->keyring === null && ! $this->dashboard->keyringDamaged => $this->openForm(
                 (new Form('Make the keyring', 'At least 8 characters. The recovery key is shown once.'))->secret('password', 'Password')->secret('again', 'Once more'),
                 function (Form $form) use ($editor): bool {
                     [$password, $again] = [$form->value('password'), $form->value('again')];
