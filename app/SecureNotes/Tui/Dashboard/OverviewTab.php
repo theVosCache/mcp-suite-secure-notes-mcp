@@ -13,6 +13,8 @@ use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\Event\CodedKeyEvent;
 use PhpTui\Term\KeyCode;
 use PhpTui\Term\KeyModifiers;
+use PhpTui\Tui\Extension\Core\Widget\Buffer\BufferContext;
+use PhpTui\Tui\Extension\Core\Widget\BufferWidget;
 use PhpTui\Tui\Extension\Core\Widget\GridWidget;
 use PhpTui\Tui\Extension\Core\Widget\List\ListItem;
 use PhpTui\Tui\Extension\Core\Widget\List\ListState;
@@ -44,10 +46,19 @@ final class OverviewTab implements Tab
 
     private const int RECENT_SHOWN = 50;
 
+    /** The summary's five lines and its border. */
+    private const int SUMMARY_HEIGHT = 7;
+
+    /** What a row has besides its columns: the border, the padding, the selection's mark and the ● of an open one. */
+    private const int ROW_EDGES = 8;
+
     private int $pane = self::PROJECTS;
 
     /** @var array<int, int> the selected row per list */
     private array $selected = [self::PROJECTS => 0, self::SPACES => 0, self::RECENT => 0];
+
+    /** @var array<int, string|null> the selected project or space per list ("kind:slug"): the rows can move */
+    private array $chosen = [self::PROJECTS => null, self::SPACES => null, self::RECENT => null];
 
     private int $seen = -1;
 
@@ -63,20 +74,24 @@ final class OverviewTab implements Tab
 
     public function build(): Widget
     {
-        return GridWidget::default()
-            ->direction(Direction::Vertical)
-            ->constraints(Constraint::length(7), Constraint::percentage(50), Constraint::min(4))
-            ->widgets(
-                Theme::pane('securenotes', Theme::text($this->summary())),
-                GridWidget::default()
-                    ->direction(Direction::Horizontal)
-                    ->constraints(Constraint::percentage(50), Constraint::percentage(50))
-                    ->widgets(
-                        Theme::pane($this->paneTitle(self::PROJECTS, 'Projects ('.Format::OPEN.' open in a viewer)'), $this->containers(self::PROJECTS, 'project')),
-                        Theme::pane($this->paneTitle(self::SPACES, 'Spaces'), $this->containers(self::SPACES, 'space')),
-                    ),
-                Theme::pane($this->paneTitle(self::RECENT, 'Recent activity'), $this->recent()),
-            );
+        // Drawn when the size is known: the summary keeps its lines and the lists share the rest, and a row fits.
+        return BufferWidget::new(function (BufferContext $context): void {
+            [$width, $lists] = [$context->area->width, max(0, $context->area->height - self::SUMMARY_HEIGHT)];
+            $context->draw(GridWidget::default()
+                ->direction(Direction::Vertical)
+                ->constraints(Constraint::length(self::SUMMARY_HEIGHT), Constraint::length(intdiv($lists + 1, 2)), Constraint::min(0))
+                ->widgets(
+                    Theme::pane('securenotes', Theme::text($this->summary())),
+                    GridWidget::default()
+                        ->direction(Direction::Horizontal)
+                        ->constraints(Constraint::percentage(50), Constraint::percentage(50))
+                        ->widgets(
+                            Theme::pane($this->paneTitle(self::PROJECTS, 'Projects ('.Format::OPEN.' open in a viewer)'), $this->containers(self::PROJECTS, 'project', intdiv($width, 2))),
+                            Theme::pane($this->paneTitle(self::SPACES, 'Spaces'), $this->containers(self::SPACES, 'space', intdiv($width, 2))),
+                        ),
+                    Theme::pane($this->paneTitle(self::RECENT, 'Recent activity'), $this->recent($width)),
+                ));
+        });
     }
 
     public function handle(object $event): void
@@ -93,10 +108,10 @@ final class OverviewTab implements Tab
         match ($event->code) {
             KeyCode::Left => $this->pane = ($this->pane + 2) % 3,
             KeyCode::Right => $this->pane = ($this->pane + 1) % 3,
-            KeyCode::Up => $this->selected[$this->pane] = max(0, $this->selected[$this->pane] - 1),
-            KeyCode::Down => $this->selected[$this->pane] = min($last, $this->selected[$this->pane] + 1),
-            KeyCode::Home => $this->selected[$this->pane] = 0,
-            KeyCode::End => $this->selected[$this->pane] = $last,
+            KeyCode::Up => $this->select(max(0, $this->position($this->pane) - 1)),
+            KeyCode::Down => $this->select(min($last, $this->position($this->pane) + 1)),
+            KeyCode::Home => $this->select(0),
+            KeyCode::End => $this->select($last),
             KeyCode::Enter => $this->openViewer($this->current()),
             default => null,
         };
@@ -148,6 +163,9 @@ final class OverviewTab implements Tab
 
     private function keyring(): string
     {
+        if ($this->dashboard->keyringDamaged) {
+            return 'Keyring: keyring.json cannot be read.';
+        }
         if ($this->dashboard->keyring === null) {
             return 'Keyring: none yet. Create it in the Security tab.';
         }
@@ -181,31 +199,38 @@ final class OverviewTab implements Tab
         return count($containers).($parts === [] ? '' : ' ('.implode(', ', $parts).')');
     }
 
-    private function containers(int $pane, string $kind): Widget
+    private function containers(int $pane, string $kind, int $width): Widget
     {
         $containers = $this->rows($pane);
         if ($containers === []) {
             return Theme::text("None yet. Create one with `securenotes {$kind}:create <name>`.", Theme::muted());
         }
 
+        // On a narrow screen the protection goes: the summary counts it, and Recent activity and the tabs show it.
+        $protection = $width >= 53 ? 13 : 0;
+        $name = max(8, min(22, $width - self::ROW_EDGES - 1 - $protection - 9));
+
         return $this->list($pane, array_map(fn (array $container): Line => Line::fromSpans(
             $this->openMark($container),
-            Span::fromString(Format::column($container['name'], 22).' '),
-            Span::styled(Format::column(Format::protection($container['protection']), 13), Theme::muted()),
+            Span::fromString(Format::column($container['name'], $name).' '),
+            Span::styled($protection === 0 ? '' : Format::column(Format::protection($container['protection']), $protection), Theme::muted()),
             Span::fromString(Format::count($container['items'], 'item')),
         ), $containers));
     }
 
-    private function recent(): Widget
+    private function recent(int $width): Widget
     {
         $recent = $this->rows(self::RECENT);
         if ($recent === []) {
             return Theme::text('Nothing yet.', Theme::muted());
         }
 
+        // The columns after the name, and "changed 11 months ago".
+        $name = max(8, min(24, $width - self::ROW_EDGES - 1 - 8 - 13 - 11 - 21));
+
         return $this->list(self::RECENT, array_map(fn (array $container): Line => Line::fromSpans(
             $this->openMark($container),
-            Span::fromString(Format::column($container['name'], 24).' '),
+            Span::fromString(Format::column($container['name'], $name).' '),
             Span::styled(Format::column(ucfirst((string) $container['kind']), 8).Format::column(Format::protection($container['protection']), 13), Theme::muted()),
             Span::fromString(Format::column(Format::count($container['items'], 'item'), 11)),
             Span::styled('changed '.Format::ago($container['changed_at']), Theme::muted()),
@@ -239,7 +264,27 @@ final class OverviewTab implements Tab
     {
         $rows = $this->rows($this->pane);
 
-        return $rows === [] ? null : $rows[min($this->selected[$this->pane], count($rows) - 1)];
+        return $rows === [] ? null : $rows[$this->position($this->pane)];
+    }
+
+    private function select(int $row): void
+    {
+        $this->selected[$this->pane] = $row;
+        $this->chosen[$this->pane] = null;
+        $this->position($this->pane);
+    }
+
+    /**
+     * The row of the selected project or space, wherever it is now; when it is gone, the row that took its place.
+     */
+    private function position(int $pane): int
+    {
+        $keys = array_map(fn (array $container): string => "{$container['kind']}:{$container['slug']}", $this->rows($pane));
+        $row = $this->chosen[$pane] === null ? false : array_search($this->chosen[$pane], $keys, true);
+        $this->selected[$pane] = $row === false ? max(0, min($this->selected[$pane], count($keys) - 1)) : $row;
+        $this->chosen[$pane] = $keys[$this->selected[$pane]] ?? null;
+
+        return $this->selected[$pane];
     }
 
     private function paneTitle(int $pane, string $title): string
@@ -258,7 +303,7 @@ final class OverviewTab implements Tab
 
         return ListWidget::default()
             ->items(...array_map(fn (Line $line): ListItem => ListItem::new(Text::fromLine($line)), $lines))
-            ->state(new ListState(0, $active ? min($this->selected[$pane], count($lines) - 1) : null))
+            ->state(new ListState(0, $active ? $this->position($pane) : null))
             ->highlightSymbol($active ? '> ' : '')
             ->highlightStyle(Theme::highlight());
     }
