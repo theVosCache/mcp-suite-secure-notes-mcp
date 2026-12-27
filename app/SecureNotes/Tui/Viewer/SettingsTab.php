@@ -35,8 +35,6 @@ final class SettingsTab extends ViewerListTab
         asksForPin as private;
     }
 
-    private const string NO_TEMPLATE = '-';
-
     /** Whose records withKey() looks at: the keyring's, or the project's own. */
     private Protection $asking = Protection::Keyring;
 
@@ -158,38 +156,42 @@ final class SettingsTab extends ViewerListTab
     private function chooseSpace(): void
     {
         $linked = array_column($this->viewer->spaces(), 'slug');
-        $options = [];
+        $names = [];
         foreach ($this->read('container.list', 'containers') as $container) {
             if ($container['kind'] === 'space' && ! in_array($container['slug'], $linked, true)) {
-                $options[(string) $container['slug']] = (string) $container['name'];
+                $names[(string) $container['slug']] = (string) $container['name'];
             }
         }
-        if ($options === []) {
+        if ($names === []) {
             $this->viewer->message->set('There is no other space to link.', true);
 
             return;
         }
         $this->openForm(
-            (new Form('Link a space', 'Read lets the project read the space. Write also lets it change the space, and so pass text to every other linked project and its AIs.'))
-                ->choice('space', 'Space (Space or Left/Right changes it)', $options)
+            (new Form('Link a space', 'Not linked yet: '.implode(', ', array_keys($names)).'. Read lets the project read the space. Write also lets it change the space, and so pass text to every other linked project and its AIs.'))
+                ->text('space', 'Space slug', count($names) === 1 ? (string) array_key_first($names) : '')
                 ->choice('mode', 'Access', ['read' => 'read', 'write' => 'write']),
-            fn (Form $form): bool => $this->change('container.link', ['project' => $this->viewer->slug, 'space' => $form->value('space'), 'mode' => $form->value('mode')], "Linked '{$options[$form->value('space')]}' ({$form->value('mode')})."),
+            function (Form $form) use ($names): bool {
+                $slug = trim($form->value('space'));
+
+                return $this->change('container.link', ['project' => $this->viewer->slug, 'space' => $slug, 'mode' => $form->value('mode')], "Linked '".($names[$slug] ?? $slug)."' ({$form->value('mode')}).");
+            },
         );
     }
 
     private function chooseTemplate(): void
     {
-        $options = [self::NO_TEMPLATE => 'none'];
+        $names = [];
         foreach ($this->read('template.list', 'templates') as $template) {
-            $options[(string) $template['slug']] = (string) $template['name'];
+            $names[(string) $template['slug']] = (string) $template['name'];
         }
         $this->openForm(
-            (new Form('Change the template', 'What is filled in stays: a field the new template does not have stays while it holds something. The spaces a template names are not linked by this.'))
-                ->choice('template', 'Template (Space or Left/Right changes it)', $options, $this->viewer->info['template']['slug'] ?? self::NO_TEMPLATE),
-            function (Form $form) use ($options): bool {
-                $slug = $form->value('template');
+            (new Form('Change the template', ($names === [] ? 'There are no templates.' : 'Templates: '.implode(', ', array_keys($names)).'.').' Leave it empty for none. What is filled in stays: a field the new template does not have stays while it holds something. The spaces a template names are not linked by this.'))
+                ->text('template', 'Template slug', (string) ($this->viewer->info['template']['slug'] ?? '')),
+            function (Form $form) use ($names): bool {
+                $slug = trim($form->value('template'));
 
-                return $this->change('container.template', ['slug' => $this->viewer->slug, 'template' => $slug === self::NO_TEMPLATE ? null : $slug], "The template is now: {$options[$slug]}.");
+                return $this->change('container.template', ['slug' => $this->viewer->slug, 'template' => $slug === '' ? null : $slug], 'The template is now: '.($slug === '' ? 'none' : $names[$slug] ?? $slug).'.');
             },
         );
     }

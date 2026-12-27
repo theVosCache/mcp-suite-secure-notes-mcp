@@ -122,25 +122,37 @@ it('changes the template: new fields appear, filled ones stay, no space is linke
         $this->cli->call('template.save', ['template' => [...$template, 'links' => ['docs'], 'fields' => [['key' => $key, 'label' => ucfirst($key), 'type' => 'text']]]]);
     }
     [$viewer, $data] = settingsOf($this, TEMPLATE);
-    $pick = function (string $name) use ($viewer): void {
+    $pick = function (string $slug) use ($viewer): void {
         Keys::press($viewer, KeyCode::Enter);
-        for ($i = 0; $i < 10 && ! str_contains(shown($viewer), "[ {$name} ]"); $i++) {
-            Keys::press($viewer, KeyCode::Right);
-        }
+        expect(shown($viewer))->toContain('Templates: ')->toContain('customer')->toContain('tool');
+        Keys::press($viewer, KeyCode::Backspace, 10);
+        Keys::type($viewer, $slug);
         Keys::press($viewer, KeyCode::Enter);
         $viewer->tick();
     };
-    $pick('Customer');
+    $pick('customer');
     expect(array_column($data->info['fields'], 'key'))->toBe(['company'])->and($data->message->text())->toBe('The template is now: Customer.');
     $data->saveInfo(['company' => 'Mattech']);
     $viewer->tick();
 
-    $pick('Tool');
+    $pick('tool');
     expect(array_column($data->info['fields'], 'value', 'key'))->toBe(['stack' => '', 'company' => 'Mattech'])
         ->and(array_column($data->spaces(), 'slug'))->toBe(['team']);
 
-    $pick('none');
+    $pick('');
     expect($data->info['template'])->toBeNull()->and(storedProject('acme')->template())->toBeNull();
+});
+
+it('keeps a template whose slug is a number when the form is sent unchanged', function (): void {
+    foreach (['2024', '2025'] as $name) {
+        $this->cli->call('template.create', ['name' => $name]);
+    }
+    $this->cli->call('container.template', ['slug' => 'acme', 'template' => '2025']);
+    [$viewer, $data] = settingsOf($this, TEMPLATE);
+    Keys::press($viewer, KeyCode::Enter);
+    submitForm($viewer);
+
+    expect($data->info['template']['slug'])->toBe('2025');
 });
 
 it('switches a link, unlinks after asking, and links another space', function (): void {
@@ -161,7 +173,8 @@ it('switches a link, unlinks after asking, and links another space', function ()
 
     // The row under it is now "Link a space".
     Keys::press($viewer, KeyCode::Enter);
-    expect(shown($viewer))->toContain('[ Docs ]')->toContain('Team');
+    expect(shown($viewer))->toContain('Not linked yet: docs, team.');
+    Keys::type($viewer, 'docs');
     Keys::press($viewer, KeyCode::Tab);
     Keys::press($viewer, KeyCode::Right);
     submitForm($viewer);
