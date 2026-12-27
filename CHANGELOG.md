@@ -25,7 +25,7 @@ versioning.
 - The dashboard is titled "securenotes dashboard" and has a tab for projects and one for spaces, with the number of items
   and the last change per row.
 - The dashboard reads everything again every 2 seconds, so it shows a viewer that opened or closed. It says so when
-  `keyring.json` cannot be read, the link form names the projects or spaces there are, and denying an access request
+  `keyring.json` cannot be read, the forms for links name the projects or spaces there are, and denying an access request
   asks first.
 - The service answers API version 3 only. `securenotes self-update` replaces every part at once.
 - CI runs on the runner the repository's `CI_RUNNER` variable names.

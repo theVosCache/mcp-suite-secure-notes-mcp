@@ -216,28 +216,28 @@ final class ContainersTab extends ListTab
         if ($c === null) {
             return;
         }
-        $links = $c['kind'] === 'space'
-            ? array_map(fn (array $l): array => ['project' => $l['project'], 'space' => $c['slug'], 'mode' => $l['mode']], $c['links'] ?? [])
-            : array_map(fn (array $l): array => ['project' => $c['slug'], 'space' => $l['space'], 'mode' => $l['mode']], $c['linked'] ?? []);
+        $other = $this->kind === ContainerKind::Space ? 'project' : 'space';
+        $links = $c[$other === 'project' ? 'links' : 'linked'] ?? [];
         if ($links === []) {
             $this->dashboard->message->set('It has no links.', true);
 
             return;
         }
         $this->openForm(
-            (new Form($char === 'u' ? 'Remove a link' : 'Switch a link between read and write', 'Pick the link.'))
-                ->choice('link', 'Link', array_combine(
-                    array_map(fn (array $l): string => "{$l['project']}|{$l['space']}", $links),
-                    array_map(fn (array $l): string => "{$l['project']} ↔ {$l['space']} ({$l['mode']})", $links),
-                )),
-            function (Form $form) use ($char, $links): bool {
-                [$project, $space] = explode('|', $form->value('link'), 2);
+            (new Form(
+                ($char === 'u' ? 'Remove a link of ' : 'Switch between read and write: a link of ')."{$c['name']} ({$c['slug']})",
+                'Its links: '.implode(', ', array_map(fn (array $link): string => "{$link[$other]} ({$link['mode']})", $links)).'.',
+            ))->text('other', ucfirst($other).' slug', count($links) === 1 ? (string) $links[0][$other] : ''),
+            function (Form $form) use ($char, $c, $links, $other): bool {
+                $slug = trim($form->value('other'));
+                $own = (string) $c['slug'];
+                $link = $other === 'project' ? ['project' => $slug, 'space' => $own] : ['project' => $own, 'space' => $slug];
                 if ($char === 'u') {
-                    return $this->change('container.unlink', ['project' => $project, 'space' => $space], "Unlinked {$space} from {$project}.");
+                    return $this->change('container.unlink', $link, "Unlinked {$link['space']} from {$link['project']}.");
                 }
-                $mode = collect($links)->first(fn (array $l): bool => $l['project'] === $project && $l['space'] === $space)['mode'] ?? 'read';
+                $mode = array_column($links, 'mode', $other)[$slug] ?? 'read';
 
-                return $this->change('container.link.mode', ['project' => $project, 'space' => $space, 'mode' => $mode === 'read' ? 'write' : 'read'], 'Changed the link.');
+                return $this->change('container.link.mode', [...$link, 'mode' => $mode === 'read' ? 'write' : 'read'], 'Changed the link.');
             },
         );
     }
