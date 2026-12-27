@@ -207,7 +207,7 @@ final class OverviewTab implements Tab
         }
 
         // On a narrow screen the protection goes: the summary counts it, and Recent activity and the tabs show it.
-        $protection = $width >= 53 ? 13 : 0;
+        $protection = $width >= 47 ? 13 : 0;
         $name = max(8, min(22, $width - self::ROW_EDGES - 1 - $protection - 9));
 
         return $this->list($pane, array_map(fn (array $container): Line => Line::fromSpans(

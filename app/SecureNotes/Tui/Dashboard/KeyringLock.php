@@ -53,7 +53,8 @@ final class KeyringLock implements Lockable
 
     public function isProtected(): bool
     {
-        return $this->data->keyring !== null;
+        // A locked dashboard stays locked when keyring.json gets damaged.
+        return $this->data->keyring !== null || ($this->locked && $this->data->keyringDamaged);
     }
 
     public function isLocked(): bool
@@ -114,6 +115,7 @@ final class KeyringLock implements Lockable
 
     private function verify(UnlockCredentials $credentials): UnlockMethodType
     {
+        throw_if($this->data->keyringDamaged, UnlockFailed::class, 'keyring.json cannot be read. Put back a copy of the file from a backup.');
         throw_if($this->data->keyring === null, UnlockFailed::class, 'There is no keyring any more.');
         $store = KeyringStore::inMemory(resolve(ContainerPaths::class), KeyringConfig::fromArray($this->data->keyring));
         $type = (new Keyring($store, resolve(UnlockService::class), resolve(Keypairs::class), resolve(CryptoService::class)))->verify($credentials);
