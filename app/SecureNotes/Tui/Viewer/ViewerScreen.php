@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Viewer;
 
+use App\SecureNotes\Tui\SafeTab;
+use App\SecureNotes\Tui\ShownText;
 use Closure;
 use TheVosCache\McpSuite\Tui\Lock\LockScreen;
 use TheVosCache\McpSuite\Tui\TabbedViewer;
@@ -21,10 +23,10 @@ final class ViewerScreen
     public static function viewer(ViewerData $data, Closure $suspend, ?TimingLog $timing = null, int $idleLockSeconds = 1800): TabbedViewer
     {
         return new TabbedViewer(
-            fn (): string => 'SecureNotesMcp · '.$data->kind.' '.$data->name(),
-            fn (): array => $data->isProject()
-                ? [new OverviewTab($data), new NotesTab($data), new SpacesTab($data), new ReviewTab($data), new InfoTab($data)]
-                : [new OverviewTab($data), new NotesTab($data)],
+            fn (): string => ShownText::clean($data->title()),
+            fn (): array => SafeTab::around($data->isProject()
+                ? [new OverviewTab($data), new NotesTab($data), new SpacesTab($data, $suspend), new ReviewTab($data), new InfoTab($data)]
+                : [new OverviewTab($data), new NotesTab($data)], $data->message),
             $data->message,
             $timing,
             new LockScreen(new ContainerLock($data, $idleLockSeconds), $data->message, $suspend, (int) config('securenotes.unlock_pause_ms') / 1000),

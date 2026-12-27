@@ -41,6 +41,15 @@ final class ViewerData extends ScreenData
     /** @var list<array{id: string, client: string, since: string, last_call: string}> the AI sessions that use this viewer's code (tui.ai.list) */
     public array $sessions = [];
 
+    /** @var list<array{client: string, until: string}> the access tokens for this project (tui.ai.list) */
+    public array $tokens = [];
+
+    /** @var array<string, string> the client name of every AI session seen, by id: its calls outlive it */
+    public array $clients = [];
+
+    /** @var list<string> a space's linked projects, such as "Acme (write)" */
+    public array $linkedProjects = [];
+
     /** @var list<array{time: string, tool: string, binding: string|null, outcome: string}> the AI calls on this container (tui.calls), newest first */
     public array $calls = [];
 
@@ -86,7 +95,7 @@ final class ViewerData extends ScreenData
         return (string) ($this->opened['container']['name'] ?? $this->slug);
     }
 
-    /** "Project Acme", as the lock screen names it. */
+    /** "Project Acme", as the screen and its lock screen are titled. */
     public function title(): string
     {
         return ucfirst($this->kind).' '.$this->name();
@@ -105,6 +114,66 @@ final class ViewerData extends ScreenData
     public function notes(): array
     {
         return $this->index[$this->kind]['notes'] ?? [];
+    }
+
+    /**
+     * A note's line in the index, of the container itself or of a linked space.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function entry(string $id, ?string $space = null): ?array
+    {
+        $notes = $space === null ? $this->notes() : $this->spaceNotes($space);
+        foreach ($notes as $entry) {
+            if ($entry['id'] === $id) {
+                return $entry;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * An unlocked linked space's notes, as the index gives them.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function spaceNotes(string $slug): array
+    {
+        foreach ($this->index['spaces'] ?? [] as $space) {
+            if ($space['slug'] === $slug) {
+                return $space['notes'] ?? [];
+            }
+        }
+
+        return [];
+    }
+
+    /**
+     * @return array<string, mixed>|null a linked space, as tui.open gives it
+     */
+    public function space(string $slug): ?array
+    {
+        foreach ($this->spaces() as $space) {
+            if ($space['slug'] === $slug) {
+                return $space;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Saves project info the user typed here. The service saves only what it previewed, so the preview is confirmed in
+     * one go.
+     *
+     * @param  array<string, mixed>  $values  by field key
+     */
+    public function saveInfo(array $values): void
+    {
+        $preview = $this->backend->call('project_info.update', ['values' => $values]);
+        $this->backend->call('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']]);
+        $this->reload();
     }
 
     /**
@@ -209,6 +278,7 @@ final class ViewerData extends ScreenData
                 $this->review = [];
                 $this->info = [];
                 $this->sessions = [];
+                $this->tokens = [];
                 $this->calls = [];
                 $this->lockedBy = 'connection';
                 // A new service run knows nothing of the old code.
@@ -252,19 +322,22 @@ final class ViewerData extends ScreenData
             $this->info = [];
             $this->infoRequests = [];
             $this->sessions = [];
+            $this->tokens = [];
             $this->calls = [];
             $this->keyring = $this->protection() === 'keyring' ? $this->backend->call('keyring.get')['keyring'] : null;
 
             return;
         }
         $this->callsReadAt = microtime(true);
-        $this->sessions = $this->backend->call('tui.ai.list')['sessions'];
+        $this->take($this->backend->call('tui.ai.list'));
         $this->calls = $this->backend->call('tui.calls')['calls'];
         $this->index = $this->backend->call('notes.index');
         if ($this->isProject()) {
             $this->review = $this->backend->call('review.list')['notes'];
             $this->info = $this->backend->call('project_info.get');
             $this->infoRequests = $this->backend->call('project_info.requests')['requests'];
+        } else {
+            $this->linkedProjects = $this->projectsOf($this->backend->call('container.list')['containers']);
         }
     }
 
@@ -278,19 +351,50 @@ final class ViewerData extends ScreenData
         }
         $this->callsReadAt = microtime(true);
         try {
-            $sessions = $this->backend->call('tui.ai.list')['sessions'];
+            $ai = $this->backend->call('tui.ai.list');
             $calls = $this->backend->call('tui.calls')['calls'];
         } catch (Throwable) {
             // The next event or load says what is wrong.
             return false;
         }
-        if ($sessions === $this->sessions && $calls === $this->calls) {
+        if ($ai === ['sessions' => $this->sessions, 'tokens' => $this->tokens] && $calls === $this->calls) {
             return false;
         }
-        $this->sessions = $sessions;
+        $this->take($ai);
         $this->calls = $calls;
         $this->version++;
 
         return true;
+    }
+
+    /**
+     * @param  array<string, mixed>  $ai  tui.ai.list
+     */
+    private function take(array $ai): void
+    {
+        $this->sessions = $ai['sessions'];
+        $this->tokens = $ai['tokens'];
+        foreach ($this->sessions as $session) {
+            $this->clients[$session['id']] = $session['client'];
+        }
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $containers  container.list
+     * @return list<string>
+     */
+    private function projectsOf(array $containers): array
+    {
+        $names = [];
+        $links = [];
+        foreach ($containers as $container) {
+            if ($container['kind'] === 'project') {
+                $names[$container['slug']] = $container['name'];
+            } elseif ($container['slug'] === $this->slug) {
+                $links = $container['links'] ?? [];
+            }
+        }
+
+        return array_values(array_map(fn (array $link): string => ($names[$link['project']] ?? $link['project'])." ({$link['mode']})", $links));
     }
 }

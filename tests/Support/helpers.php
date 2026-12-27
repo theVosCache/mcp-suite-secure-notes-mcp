@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\SecureNotes\Tui\Viewer\ReviewTab;
 use PhpTui\Term\KeyCode;
 use TheVosCache\McpSuite\Tui\TabbedViewer;
 use TheVosCache\McpSuite\Tui\Testing\Keys;
@@ -41,4 +42,12 @@ function runStages(TabbedViewer $viewer): void
 function idleFor(TabbedViewer $viewer, int $seconds): void
 {
     (new ReflectionProperty(TabbedViewer::class, 'lastInputAt'))->setValue($viewer, microtime(true) - $seconds);
+}
+
+/**
+ * As if what is on the Review tab (the active one) has been there for a while.
+ */
+function looked(TabbedViewer $viewer): void
+{
+    (new ReflectionProperty(ReviewTab::class, 'changedAt'))->setValue($viewer->activeTab()->tab, 0.0);
 }

@@ -62,6 +62,15 @@ final readonly class Note
         return $this->review === null;
     }
 
+    /**
+     * Tells this exact note, with its review, from the note after any change: the user approves or reverts only the
+     * version their screen showed.
+     */
+    public function version(): string
+    {
+        return hash('sha256', (string) json_encode([$this->snapshot(), $this->review?->toArray()], JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
     public function withReview(?NoteReview $review): self
     {
         return new self($this->id, $this->title, $this->folder, $this->body, $this->createdAt, $this->updatedAt, $this->summary, $this->table, $review, $this->aiWriter);

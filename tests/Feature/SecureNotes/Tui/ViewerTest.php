@@ -5,7 +5,7 @@ declare(strict_types=1);
 use App\SecureNotes\Client\KeyringEditor;
 use App\SecureNotes\Client\OwnRecords;
 use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
-use App\SecureNotes\Tui\Viewer\InfoTab;
+use App\SecureNotes\Tui\ShownText;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
 use PhpTui\Term\Event\CharKeyEvent;
@@ -127,10 +127,11 @@ it('writes a note in the TUI, reviewed at once, and approves what an AI wrote', 
     expect(Render::text($viewer->build(), 110, 30))->toContain('◆')->toContain('Review (1)');
 
     Keys::press($viewer, KeyCode::Tab, 2);
+    looked($viewer);
     Keys::type($viewer, 'a');
     $viewer->tick();
     expect($data->review)->toBe([])
-        ->and(Render::text($viewer->build(), 80, 30))->toContain('Nothing waits for review');
+        ->and(Render::text($viewer->build(), 120, 30))->toContain('Nothing waits for your review.');
 });
 
 it('redraws a shared space in one project TUI when another project TUI changes it', function (): void {
@@ -155,9 +156,9 @@ it('unlocks a linked space with its own password from the Spaces tab', function 
     unlockScreen($viewer);
     Keys::press($viewer, KeyCode::Tab, 2);
     Keys::press($viewer, KeyCode::Down);
-    expect(Render::text($viewer->build()))->toContain('vault')->toContain('locked');
+    expect(Render::text($viewer->build()))->toContain('Vault')->toContain('🔒')->toContain('needs its own password');
 
-    Keys::type($viewer, 'u');
+    Keys::press($viewer, KeyCode::Enter);
     Keys::type($viewer, 'vault password');
     Keys::press($viewer, KeyCode::Enter);
     $viewer->tick();
@@ -380,9 +381,7 @@ it('shows an AI\'s project info request in full before it is saved on a', functi
 });
 
 it('wraps a request\'s text on characters, never inside one, also without spaces', function (): void {
-    [, $data] = viewerOf($this, 'project', 'acme');
-    $tab = new InfoTab($data);
-    $wrap = fn (string $text, int $width): array => (fn (): array => $this->wrap($text, $width))->call($tab);
+    $wrap = fn (string $text, int $width): array => ShownText::wrap($text, $width);
     $cjk = str_repeat('東京都港区六本木一丁目', 6);
     $mixed = 'Café déjà vu: '.str_repeat('naïve—', 12).' 👩‍💻 done';
 

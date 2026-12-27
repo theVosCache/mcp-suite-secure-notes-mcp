@@ -49,12 +49,26 @@ final class Processes
         $process->start();
         self::$started[] = $process;
         self::$homes[] = $home;
-        self::waitFor(fn (): bool => file_exists(self::socket($home)) || ! $process->isRunning(), 10.0);
+        self::waitFor(fn (): bool => self::listens($home) || ! $process->isRunning(), 10.0);
         if (! $process->isRunning()) {
             throw new RuntimeException('The service did not start: '.$process->getErrorOutput().$process->getOutput());
         }
 
         return $process;
+    }
+
+    /**
+     * Whether the service answers a connection: its socket file is there a moment before it listens.
+     */
+    private static function listens(string $home): bool
+    {
+        $stream = file_exists(self::socket($home)) ? @stream_socket_client('unix://'.self::socket($home), $code, $error, 1.0) : false;
+        if ($stream === false) {
+            return false;
+        }
+        fclose($stream);
+
+        return true;
     }
 
     /**

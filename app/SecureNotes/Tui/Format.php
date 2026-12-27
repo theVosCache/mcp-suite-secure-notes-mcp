@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-namespace App\SecureNotes\Tui\Dashboard;
+namespace App\SecureNotes\Tui;
 
 use App\SecureNotes\Enums\Protection;
 use Illuminate\Support\Facades\Date;
 
 /**
- * Small text helpers the dashboard's tabs share.
+ * Small text helpers the screens share.
  */
 final class Format
 {

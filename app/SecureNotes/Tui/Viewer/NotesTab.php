@@ -17,6 +17,14 @@ final class NotesTab extends ViewerListTab
     /** @var array<string, array<string, mixed>> fetched notes by "space|id" and update time */
     private array $fetched = [];
 
+    /**
+     * @param  string|null  $only  show only this linked space's notes (the Spaces tab)
+     */
+    public function __construct(ViewerData $viewer, private readonly ?string $only = null)
+    {
+        parent::__construct($viewer);
+    }
+
     public function title(): string
     {
         return 'Notes';
@@ -58,7 +66,7 @@ final class NotesTab extends ViewerListTab
             $columns = $note['table']['columns'] ?? [];
             $lines = [implode(' | ', $columns), str_repeat('-', 40)];
             foreach ($note['table']['rows'] ?? [] as $row) {
-                $lines[] = implode(' | ', array_map(fn (string $column): string => (string) ($row[$column] ?? ''), $columns));
+                $lines[] = implode(' | ', $row['cells']);
             }
 
             return $head."\n\n".implode("\n", $lines);
@@ -69,12 +77,15 @@ final class NotesTab extends ViewerListTab
 
     protected function keys(): string
     {
-        return '↑↓ choose · n new note · e edit text · t title/folder/summary · d delete (asks) · Tab next tab · Esc lock';
+        return '↑↓ choose · n new note · e edit text · t title/folder/summary · d delete (asks)';
     }
 
     protected function key(string $char): void
     {
         $entry = $this->entry();
+        if (in_array($char, ['n', 'e', 't', 'd'], true) && ! $this->mayWrite($char === 'n' ? $this->only : $entry['space'] ?? $this->only)) {
+            return;
+        }
         match ($char) {
             'n' => $this->openForm(
                 (new Form('New note', 'Then write its text (Ctrl+S saves). The summary is the line other AIs read in the index.'))
@@ -83,12 +94,12 @@ final class NotesTab extends ViewerListTab
                     ->text('summary', 'Summary'),
                 function (Form $form): bool {
                     $fields = ['title' => trim($form->value('title')), 'folder' => trim($form->value('folder')), 'summary' => trim($form->value('summary'))];
-                    $this->edit("New note: {$fields['title']}", '', fn (string $body): bool => $this->change('notes.create', array_filter([...$fields, 'body' => $body], fn (string $value): bool => $value !== ''), "Wrote {$fields['title']}."));
+                    $this->edit("New note: {$fields['title']}", '', fn (string $body): bool => $this->change('notes.create', array_filter([...$fields, 'body' => $body, 'space' => (string) $this->only], fn (string $value): bool => $value !== ''), "Wrote {$fields['title']}."));
 
                     return true;
                 },
             ),
-            'e' => $entry === null ? null : $this->editText($entry),
+            'e' => $entry === null ? null : $this->editNote((string) $entry['id'], $entry['space']),
             't' => $entry === null ? null : $this->editFields($entry),
             'd' => $entry === null ? null : $this->ask('Delete note', "Delete {$entry['path']}? This cannot be undone.", 'Delete', function () use ($entry): void {
                 $this->data->act('notes.delete', $this->ref($entry), "Deleted {$entry['path']}.");
@@ -128,24 +139,6 @@ final class NotesTab extends ViewerListTab
 
     /**
      * @param  array<string, mixed>  $entry
-     */
-    private function editText(array $entry): void
-    {
-        $note = $this->note();
-        if ($note === null || isset($note['table'])) {
-            $this->data->message->set('A table is changed by an AI (notes_rows_*) or in a later version of this screen.', true);
-
-            return;
-        }
-        $this->edit("Edit {$entry['path']}", (string) ($note['body'] ?? ''), fn (string $body): bool => $this->change('notes.update', [
-            ...$this->ref($entry),
-            'body' => $body,
-            'expected_updated_at' => $note['updated_at'] ?? null,
-        ], "Saved {$entry['path']}."));
-    }
-
-    /**
-     * @param  array<string, mixed>  $entry
      * @return array<string, mixed>
      */
     private function ref(array $entry): array
@@ -168,9 +161,11 @@ final class NotesTab extends ViewerListTab
      */
     private function entries(): array
     {
+        if ($this->only !== null) {
+            return array_map(fn (array $note): array => [...$note, 'space' => $this->only], $this->viewer->spaceNotes($this->only));
+        }
         $index = $this->viewer->index;
-        $own = $index['project']['notes'] ?? $index['space']['notes'] ?? [];
-        $entries = array_values(array_map(fn (array $note): array => [...$note, 'space' => null], $own));
+        $entries = array_map(fn (array $note): array => [...$note, 'space' => null], $this->viewer->notes());
         foreach ($index['spaces'] ?? [] as $space) {
             foreach ($space['notes'] ?? [] as $note) {
                 $entries[] = [...$note, 'space' => $space['slug']];

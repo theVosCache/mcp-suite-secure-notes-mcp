@@ -55,24 +55,40 @@ final class NoteOperations
                 ? (new NoteIndex)->build($session, $this->optionalString($arguments, 'folder'), $spaces)
                 : (new NoteIndex)->build($session, $this->optionalString($arguments, 'folder')),
             'notes_list' => ['notes' => $this->list($notes, $arguments)],
-            'notes_get' => ['note' => ($notes->get($this->string($arguments, 'id')) ?? throw new InvalidArgumentException('Note not found.'))->toArray()],
-            'notes_create' => ['note' => $this->create($notes, $arguments)->toArray()],
-            'notes_update' => ['note' => $this->update($notes, $arguments)->toArray()],
+            'notes_get' => ['note' => $this->shown($notes->get($this->string($arguments, 'id')) ?? throw new InvalidArgumentException('Note not found.'), $byUser)],
+            'notes_create' => ['note' => $this->shown($this->create($notes, $arguments), $byUser)],
+            'notes_update' => ['note' => $this->shown($this->update($notes, $arguments), $byUser)],
             'notes_delete' => $this->delete($notes, $this->string($arguments, 'id')),
-            'notes_rows_add' => $this->addRows($notes, $arguments),
-            'notes_row_update' => ['note' => $notes->updateRow(
+            'notes_rows_add' => $this->addRows($notes, $arguments, $byUser),
+            'notes_row_update' => ['note' => $this->shown($notes->updateRow(
                 $this->string($arguments, 'id'),
                 $this->string($arguments, 'row_id'),
                 $this->cells($arguments, 'cells'),
                 $this->optionalString($arguments, 'expected_updated_at'),
-            )->toArray()],
-            'notes_rows_delete' => ['note' => $notes->deleteRows(
+            ), $byUser)],
+            'notes_rows_delete' => ['note' => $this->shown($notes->deleteRows(
                 $this->string($arguments, 'id'),
                 $this->strings($arguments, 'row_ids'),
                 $this->optionalString($arguments, 'expected_updated_at'),
-            )->toArray()],
+            ), $byUser)],
             default => throw new InvalidArgumentException("Unknown tool {$tool}."),
         };
+    }
+
+    /**
+     * A note with its text. An AI gets a table's rows by column name, the easiest shape to read; the user's screens get
+     * the cells in the order of the columns, so a column called "id" is not taken for the row's id.
+     *
+     * @return array<string, mixed>
+     */
+    private function shown(Note $note, bool $byUser): array
+    {
+        $shown = $note->toArray();
+        if ($byUser && $note->table !== null) {
+            $shown['table'] = $note->table->toStored();
+        }
+
+        return $shown;
     }
 
     /**
@@ -175,7 +191,7 @@ final class NoteOperations
      * @param  array<string, mixed>  $arguments
      * @return array<string, mixed>
      */
-    private function addRows(NoteService $notes, array $arguments): array
+    private function addRows(NoteService $notes, array $arguments, bool $byUser): array
     {
         [$note, $ids] = $notes->addRows(
             $this->string($arguments, 'id'),
@@ -184,7 +200,7 @@ final class NoteOperations
             $this->optionalString($arguments, 'expected_updated_at'),
         );
 
-        return ['row_ids' => $ids, 'note' => $note->toArray()];
+        return ['row_ids' => $ids, 'note' => $this->shown($note, $byUser)];
     }
 
     /**

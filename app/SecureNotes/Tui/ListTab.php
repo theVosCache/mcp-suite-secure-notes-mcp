@@ -29,6 +29,9 @@ abstract class ListTab implements Tab
 {
     protected int $selected = 0;
 
+    /** The selected item by itemKeys(): it stays selected when the rows move. */
+    private ?string $selectedKey = null;
+
     private int $seen = -1;
 
     private ?Form $form = null;
@@ -51,6 +54,38 @@ abstract class ListTab implements Tab
     abstract protected function items(): array;
 
     abstract protected function detail(): string;
+
+    /**
+     * What tells the items apart, one per item; empty selects by row number.
+     *
+     * @return list<string>
+     */
+    protected function itemKeys(): array
+    {
+        return [];
+    }
+
+    /**
+     * Keeps the selection on its item, wherever that is now. When it is gone, the one that took its place is selected.
+     */
+    protected function follow(): void
+    {
+        $keys = $this->itemKeys();
+        $row = $this->selectedKey === null ? false : array_search($this->selectedKey, $keys, true);
+        if ($row !== false) {
+            $this->selected = $row;
+        } elseif ($keys !== []) {
+            $this->selected = max(0, min($this->selected, count($keys) - 1));
+        }
+        $this->selectedKey = $keys[$this->selected] ?? null;
+    }
+
+    private function select(int $row): void
+    {
+        $this->selected = $row;
+        $this->selectedKey = null;
+        $this->follow();
+    }
 
     abstract protected function listTitle(): string;
 
@@ -76,6 +111,20 @@ abstract class ListTab implements Tab
     protected function detailWidget(): Widget
     {
         return Theme::text($this->detail());
+    }
+
+    /** What the detail pane says while the list is empty. */
+    protected function emptyDetail(): string
+    {
+        return '';
+    }
+
+    /**
+     * The chosen item with its pane.
+     */
+    protected function detailPane(bool $empty): Widget
+    {
+        return Theme::pane($this->detailTitle(), $empty ? Theme::text($this->emptyDetail(), Theme::muted()) : $this->detailWidget());
     }
 
     /**
@@ -134,6 +183,7 @@ abstract class ListTab implements Tab
     public function handle(object $event): void
     {
         $this->activity();
+        $this->follow();
         if ($this->form instanceof Form) {
             $result = $this->form->handle($event);
             if ($result === Form::CANCEL) {
@@ -162,10 +212,10 @@ abstract class ListTab implements Tab
         }
         if ($event instanceof CodedKeyEvent) {
             match ($event->code) {
-                KeyCode::Up => $this->selected = max(0, $this->selected - 1),
-                KeyCode::Down => $this->selected = min(max(0, count($this->items()) - 1), $this->selected + 1),
-                KeyCode::Home => $this->selected = 0,
-                KeyCode::End => $this->selected = max(0, count($this->items()) - 1),
+                KeyCode::Up => $this->select(max(0, $this->selected - 1)),
+                KeyCode::Down => $this->select(min(max(0, count($this->items()) - 1), $this->selected + 1)),
+                KeyCode::Home => $this->select(0),
+                KeyCode::End => $this->select(max(0, count($this->items()) - 1)),
                 default => $this->codedKey($event->code),
             };
 
@@ -185,6 +235,7 @@ abstract class ListTab implements Tab
                 ->widgets($this->form->build(), Theme::pane('Service', Theme::text($this->formError, Theme::danger())));
         }
 
+        $this->follow();
         $items = $this->items();
         $this->selected = min($this->selected, max(0, count($items) - 1));
         $main = $this->arrange(
@@ -193,7 +244,7 @@ abstract class ListTab implements Tab
                 ->select($this->selected)
                 ->highlightSymbol('> ')
                 ->highlightStyle(Theme::highlight())),
-            Theme::pane($this->detailTitle(), $items === [] ? Theme::text('') : $this->detailWidget()),
+            $this->detailPane($items === []),
         );
 
         return $this->question === null
@@ -220,6 +271,7 @@ abstract class ListTab implements Tab
         $this->data->tick();
         if ($this->seen !== $this->data->version) {
             $this->seen = $this->data->version;
+            $this->follow();
 
             return TickResult::Redraw;
         }
