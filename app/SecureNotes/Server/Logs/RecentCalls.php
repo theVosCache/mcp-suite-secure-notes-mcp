@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\SecureNotes\Server\Logs;
 
 /**
- * The AI calls of this service run per container, for "AI activity" in its viewer (tui.calls): when, which tool, which
- * AI session and how it ended. Never arguments, results or the code. In memory only; forgotten when the container locks.
+ * The AI calls per container while its own viewer is open and unlocked, for "AI activity" in that viewer (tui.calls):
+ * when, which tool, which AI session and how it ended. Never arguments, results or the code. In memory only.
  */
 final class RecentCalls
 {

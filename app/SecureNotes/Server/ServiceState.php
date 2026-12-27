@@ -28,6 +28,7 @@ use Closure;
 use TheVosCache\McpSuite\Service\Server\Call;
 use TheVosCache\McpSuite\Service\Server\Service;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
+use Throwable;
 
 /**
  * What the service holds: its run key, the unlocked containers with their holders, which TUI is the own TUI of which
@@ -341,8 +342,8 @@ final class ServiceState
             $this->logCall($call, $configs, 'ok', $binding);
 
             return $result;
-        } catch (ServiceError $error) {
-            $this->logCall($call, $configs, $error->errorCode, $binding);
+        } catch (Throwable $error) {
+            $this->logCall($call, $configs, $error instanceof ServiceError ? $error->errorCode : ServiceError::INTERNAL, $binding);
 
             throw $error;
         }
@@ -396,7 +397,8 @@ final class ServiceState
 
     /**
      * Writes an AI's call to the lasting call log (for the container it worked on) and to the recent calls of every
-     * container it used: a call through a project on a linked space shows in the viewers of both.
+     * container it used whose own viewer is open and unlocked: a call through a project on a linked space shows in the
+     * viewers of both. Nothing is kept for a container nobody looks at, so nothing outlives its viewer.
      *
      * @param  non-empty-list<ContainerConfig>  $configs  the project or space picked, then the linked space worked on
      * @param  string  $outcome  `ok`, or the error's code
@@ -406,10 +408,12 @@ final class ServiceState
         if ($call->connection->kind !== 'mcp') {
             return;
         }
-        $keys = array_map(fn (ContainerConfig $config): string => self::keyOf($config->kind->value, $config->slug), $configs);
-        $this->calls->write((string) $call->connection->name, $call->method, $keys[count($keys) - 1], $outcome === 'ok', $access?->id);
-        foreach ($keys as $key) {
-            $this->recent->add($key, ($this->now)(), $call->method, $access instanceof CodeBinding ? $access->id : null, $outcome);
+        $target = $configs[count($configs) - 1];
+        $this->calls->write((string) $call->connection->name, $call->method, self::keyOf($target->kind->value, $target->slug), $outcome === 'ok', $access?->id);
+        foreach ($configs as $config) {
+            if ($this->tuiOf($config) !== null && ! $this->isLocked($config)) {
+                $this->recent->add(self::keyOf($config->kind->value, $config->slug), ($this->now)(), $call->method, $access instanceof CodeBinding ? $access->id : null, $outcome);
+            }
         }
     }
 
@@ -507,8 +511,8 @@ final class ServiceState
                 $this->logCall($call, $configs, 'ok', $token);
 
                 return $result;
-            } catch (ServiceError $error) {
-                $this->logCall($call, $configs, $error->errorCode, $token);
+            } catch (Throwable $error) {
+                $this->logCall($call, $configs, $error instanceof ServiceError ? $error->errorCode : ServiceError::INTERNAL, $token);
 
                 throw $error;
             }
