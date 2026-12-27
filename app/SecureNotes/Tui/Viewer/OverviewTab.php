@@ -151,6 +151,8 @@ final class OverviewTab implements Tab
             return count($lines) <= $room ? $lines : array_slice([...$plain("{$tokenCount}, no AI sessions"), ...$tokens], 0, $room);
         }
 
+        // A session can leave while it is selected.
+        $this->selected = max(0, min($this->selected, $count - 1));
         $sessions = array_map(fn (int $row): Line => Line::fromString($this->session($row, $width)), array_keys($this->data->sessions));
         $head = $plain($width < 48 ? "AI sessions (self-named): {$count}" : "AI sessions using this viewer's code: {$count}");
         $lines = [...$head, ...$sessions, ...$tokens];
@@ -162,7 +164,7 @@ final class OverviewTab implements Tab
         $head = $tokens === [] ? $head : $plain(Format::count($count, 'AI session')." · {$tokenCount}");
         $shown = max(1, $room - count($head));
 
-        return [...$head, ...array_slice($sessions, max(0, min($this->selected, $count) - $shown + 1), $shown)];
+        return [...$head, ...array_slice($sessions, max(0, $this->selected - $shown + 1), $shown)];
     }
 
     /**
