@@ -53,16 +53,7 @@ final readonly class ContainerLock implements Lockable
      */
     public function isProtected(): bool
     {
-        if ($this->data->isEncrypted()) {
-            return true;
-        }
-        foreach ($this->data->spaces() as $space) {
-            if (($space['config']['protection'] ?? 'none') !== 'none' && ! $space['locked']) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->data->isEncrypted() || $this->openSpaces() !== [];
     }
 
     public function isLocked(): bool
@@ -77,17 +68,29 @@ final readonly class ContainerLock implements Lockable
         } catch (ServiceError|RuntimeException $problem) {
             $this->data->message->set($problem->getMessage(), true);
         }
+        $lockedBy = $this->data->lockedBy;
         $this->data->reload();
         $this->data->tick();
+        // The service's event about this lock is not a lock from outside.
+        $this->data->lockedBy = $lockedBy;
+        if (! $this->isLocked()) {
+            $this->data->stayedOpenAt = microtime(true);
+        }
     }
 
     /**
-     * A plain project stays open when it locks: only the spaces it held are let go (a space another TUI holds stays
-     * unlocked there).
+     * What stays open when it locks: a plain project itself, and a space another viewer holds too.
      */
     public function partlyLocked(): string
     {
-        return 'The linked spaces this screen had open were let go.';
+        if ($this->data->isEncrypted()) {
+            return $this->data->title().' stays open, because another viewer has it open too. Its code ended.';
+        }
+        $open = array_column($this->openSpaces(), 'name');
+
+        return $open === []
+            ? 'The linked spaces this screen had open were let go.'
+            : 'Still open, because another viewer has it open too: '.implode(', ', $open).'.';
     }
 
     public function refresh(): bool
@@ -116,6 +119,7 @@ final readonly class ContainerLock implements Lockable
                 new UnlockStep($second, function (): string {
                     $this->data->reload();
                     $this->data->tick();
+                    throw_if($this->data->problem !== null, UnlockFailed::class, 'The notes cannot be read: '.$this->data->problem);
                     throw_if($this->isLocked(), UnlockFailed::class, 'It was locked again. Try once more.');
                     $count = count($this->data->notes());
 
@@ -129,6 +133,17 @@ final readonly class ContainerLock implements Lockable
             $this->lock(...),
             $usesKey,
         );
+    }
+
+    /**
+     * @return list<array<string, mixed>> the encrypted linked spaces that are unlocked
+     */
+    private function openSpaces(): array
+    {
+        return array_values(array_filter(
+            $this->data->spaces(),
+            fn (array $space): bool => ($space['config']['protection'] ?? 'none') !== 'none' && ! $space['locked'],
+        ));
     }
 
     private function usesKeyring(): bool
