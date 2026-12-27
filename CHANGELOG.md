@@ -16,6 +16,7 @@ versioning.
 ### Changed
 - The service answers API version 3 only. `securenotes self-update` replaces every part at once.
 - CI runs on the runner the repository's `CI_RUNNER` variable names.
+- The TUI package is 0.5.0, which has the lock screen.
 
 ## [0.3.0] - 2026-12-19
 
