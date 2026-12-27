@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Dashboard;
 
+use App\SecureNotes\Data\KeyringConfig;
 use App\SecureNotes\Tui\ScreenData;
+use Throwable;
 
 /**
  * What the dashboard shows, through the service: the keyring (whether there is one, its policy), the projects and
@@ -50,10 +52,10 @@ final class DashboardData extends ScreenData
     {
         $this->loadedAt = microtime(true);
         $keyring = $this->backend->call('keyring.get');
-        $this->keyring = $keyring['keyring'];
-        $this->keyringDamaged = $keyring['keyring'] === null && $keyring['hash'] !== null;
-        $status = $this->backend->call('status');
-        $this->policy = (string) ($status['keyring']['policy'] ?? '');
+        $this->keyringDamaged = $keyring['hash'] !== null && ! $this->isKeyring($keyring['keyring']);
+        $this->keyring = $this->keyringDamaged ? null : $keyring['keyring'];
+        // The service cannot give the status of a damaged keyring.
+        $this->policy = $this->keyring === null ? '' : (string) ($this->backend->call('status')['keyring']['policy'] ?? '');
         $this->containers = $this->backend->call('container.list')['containers'];
         $this->templates = $this->backend->call('template.list')['templates'];
         $this->access = $this->backend->call('access.list');
@@ -86,6 +88,18 @@ final class DashboardData extends ScreenData
         usort($all, fn (array $a, array $b): int => (string) $b['changed_at'] <=> (string) $a['changed_at']);
 
         return $all;
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $keyring
+     */
+    private function isKeyring(?array $keyring): bool
+    {
+        try {
+            return $keyring !== null && KeyringConfig::fromArray($keyring)->encryption->unlock !== [];
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**
