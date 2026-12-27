@@ -26,9 +26,32 @@ final class DashboardData extends ScreenData
     /** @var array<string, mixed> access.list: requests and tokens */
     public array $access = [];
 
+    /** Whether there is a keyring.json that is not a keyring. */
+    public bool $keyringDamaged = false;
+
+    /**
+     * How often everything is read again (as mdvrc's): a viewer that opens or closes sends no event, and ages and
+     * access tokens run on by themselves.
+     */
+    private const float REFRESH_SECONDS = 2.0;
+
+    private float $loadedAt = 0.0;
+
+    public function tick(): bool
+    {
+        if (microtime(true) - $this->loadedAt >= self::REFRESH_SECONDS) {
+            $this->reload();
+        }
+
+        return parent::tick();
+    }
+
     protected function load(): void
     {
-        $this->keyring = $this->backend->call('keyring.get')['keyring'];
+        $this->loadedAt = microtime(true);
+        $keyring = $this->backend->call('keyring.get');
+        $this->keyring = $keyring['keyring'];
+        $this->keyringDamaged = $keyring['keyring'] === null && $keyring['hash'] !== null;
         $status = $this->backend->call('status');
         $this->policy = (string) ($status['keyring']['policy'] ?? '');
         $this->containers = $this->backend->call('container.list')['containers'];
