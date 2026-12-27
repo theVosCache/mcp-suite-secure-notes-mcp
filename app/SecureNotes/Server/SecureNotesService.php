@@ -22,13 +22,13 @@ use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
 use Throwable;
 
 /**
- * securenotes's service on the shared service package: the socket in the home, API version 2, the client kinds of
- * service_api_v2.md and the methods each may call. It starts locked with a new run key, locks idle containers, and
+ * securenotes's service on the shared service package: the socket in the home, API version 3, the client kinds of
+ * service_api_v3.md and the methods each may call. It starts locked with a new run key, locks idle containers, and
  * wipes every key before it exits.
  */
 final class SecureNotesService extends ServiceDefinition
 {
-    public const int API = 2;
+    public const int API = 3;
 
     /** What a Unix socket path may hold (macOS: 104 bytes with the end), as the service package checks. */
     public const int MAX_SOCKET_PATH = 100;
@@ -45,7 +45,7 @@ final class SecureNotesService extends ServiceDefinition
     /** What a container TUI may call. */
     public const array VIEWER = [
         'container.list', 'container.check', 'keyring.get', 'keyring.verified',
-        'tui.open', 'unlock', 'lock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop',
+        'tui.open', 'unlock', 'lock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop', 'tui.calls',
         'container.records.replace', 'container.protection',
         'notes.index', 'notes.list', 'notes.get', 'notes.create', 'notes.update', 'notes.delete',
         'notes.rows.add', 'notes.row.update', 'notes.rows.delete',
@@ -57,7 +57,7 @@ final class SecureNotesService extends ServiceDefinition
     public const array DASHBOARD_ONLY = ['access.list', 'access.approve', 'access.deny', 'access.revoke'];
 
     /** What only a TUI (or an AI session, session.use) does: never the CLI or the dashboard. */
-    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop', 'session.use', 'access.request', 'access.status', 'access.token'];
+    public const array TUI_ONLY = ['tui.open', 'unlock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop', 'tui.calls', 'session.use', 'access.request', 'access.status', 'access.token'];
 
     public function __construct(private readonly ServiceState $state, private readonly string $version) {}
 
