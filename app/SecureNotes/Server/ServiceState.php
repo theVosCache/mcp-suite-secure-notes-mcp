@@ -411,7 +411,9 @@ final class ServiceState
         $target = $configs[count($configs) - 1];
         $this->calls->write((string) $call->connection->name, $call->method, self::keyOf($target->kind->value, $target->slug), $outcome === 'ok', $access?->id);
         foreach ($configs as $config) {
-            if ($this->tuiOf($config) !== null && ! $this->isLocked($config)) {
+            $viewer = $this->tuiOf($config);
+            // A locked viewer has no code, also when another viewer keeps its shared space open.
+            if ($viewer !== null && $this->codes->has($viewer) && ! $this->isLocked($config)) {
                 $this->recent->add(self::keyOf($config->kind->value, $config->slug), ($this->now)(), $call->method, $access instanceof CodeBinding ? $access->id : null, $outcome);
             }
         }
