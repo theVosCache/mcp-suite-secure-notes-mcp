@@ -91,7 +91,8 @@ final class NoteTable implements TableSource
     public function refresh(): bool
     {
         $entry = $this->viewer->entry((string) $this->note['id'], $this->space);
-        if ($entry === null || $entry['updated_at'] === $this->note['updated_at']) {
+        throw_if($entry === null, ServiceError::class, 'not_found', 'The note is no longer there.');
+        if ($entry['updated_at'] === $this->note['updated_at']) {
             return false;
         }
 
