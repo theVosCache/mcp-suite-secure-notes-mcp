@@ -198,8 +198,15 @@ abstract class ViewerListTab extends ListTab
     public function tick(): TickResult
     {
         $result = parent::tick();
+        if ($this->tableEditor?->tick() !== TickResult::Redraw) {
+            return $result;
+        }
+        if ($this->tableEditor->gone() !== null) {
+            $this->viewer->message->set('The table was closed: '.$this->tableEditor->gone(), true);
+            $this->tableEditor = null;
+        }
 
-        return $this->tableEditor?->tick() === TickResult::Redraw ? TickResult::Redraw : $result;
+        return TickResult::Redraw;
     }
 
     protected function arrange(Widget $list, Widget $detail): Widget

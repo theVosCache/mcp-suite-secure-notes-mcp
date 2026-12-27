@@ -29,6 +29,19 @@ final class InfoTable implements TableSource
         return $this->table;
     }
 
+    /**
+     * The rows of a table field have no ids of their own (they are numbered), so a row is known by its cells; of rows
+     * that are the same, the one nearest to where it was.
+     */
+    public function findRow(array $row): ?int
+    {
+        $was = (int) substr($row['id'], strlen('row-'));
+        $same = array_keys(array_filter($this->table->rows, fn (array $now): bool => $now['cells'] === $row['cells']));
+        usort($same, fn (int $a, int $b): int => abs($a - $was) <=> abs($b - $was));
+
+        return $same[0] ?? null;
+    }
+
     public function title(): string
     {
         return 'Project info: '.$this->label;

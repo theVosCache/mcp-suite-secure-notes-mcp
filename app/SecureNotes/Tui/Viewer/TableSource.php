@@ -18,6 +18,13 @@ interface TableSource
     /** The table as it was last read or saved. */
     public function table(): Table;
 
+    /**
+     * Where a row of an earlier table() is now; null when it is gone.
+     *
+     * @param  array{id: string, cells: list<string>}  $row
+     */
+    public function findRow(array $row): ?int;
+
     /** What the editor's pane is called, such as "Table: conneqt/Systems". */
     public function title(): string;
 
@@ -46,6 +53,10 @@ interface TableSource
     /** @throws ServiceError|RuntimeException */
     public function removeColumn(string $name): void;
 
-    /** Picks up a change made elsewhere, from what the viewer already loaded. True when it changed. */
+    /**
+     * Picks up a change made elsewhere, from what the viewer already loaded. True when it changed.
+     *
+     * @throws ServiceError|RuntimeException when the table is no longer there
+     */
     public function refresh(): bool;
 }

@@ -32,6 +32,13 @@ final class NoteTable implements TableSource
         return Table::fromStored((array) $this->note['table']);
     }
 
+    public function findRow(array $row): ?int
+    {
+        $at = array_search($row['id'], array_column($this->table()->rows, 'id'), true);
+
+        return $at === false ? null : $at;
+    }
+
     public function title(): string
     {
         return 'Table: '.$this->note['path'];
@@ -72,9 +79,13 @@ final class NoteTable implements TableSource
         $this->save('notes.update', ['remove_columns' => [$name]]);
     }
 
-    public function changeMeta(string $title, string $folder, string $summary): void
+    /**
+     * @param  string  $readAt  the update time of the note the form was filled from: a form keeps its old values, so it
+     *                          must not save over a change it never showed, also not at a second try
+     */
+    public function changeMeta(string $title, string $folder, string $summary, string $readAt): void
     {
-        $this->save('notes.update', ['title' => $title, 'folder' => $folder, 'summary' => $summary]);
+        $this->save('notes.update', ['title' => $title, 'folder' => $folder, 'summary' => $summary, 'expected_updated_at' => $readAt]);
     }
 
     public function refresh(): bool
@@ -93,7 +104,7 @@ final class NoteTable implements TableSource
     private function save(string $method, array $change): void
     {
         try {
-            $this->note = $this->viewer->backend->call($method, [...$this->ref(), ...$change, 'expected_updated_at' => $this->note['updated_at']])['note'];
+            $this->note = $this->viewer->backend->call($method, [...$this->ref(), 'expected_updated_at' => $this->note['updated_at'], ...$change])['note'];
         } catch (ServiceError $error) {
             if ($error->errorCode === 'conflict') {
                 $this->read();

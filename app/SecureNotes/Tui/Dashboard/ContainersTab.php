@@ -69,6 +69,11 @@ final class ContainersTab extends ListTab
         ), $this->containers());
     }
 
+    protected function itemKeys(): array
+    {
+        return array_map(fn (array $container): string => "slug:{$container['slug']}", $this->containers());
+    }
+
     protected function detail(): string
     {
         $c = $this->current();
