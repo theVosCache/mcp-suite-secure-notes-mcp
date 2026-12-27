@@ -10,6 +10,7 @@ use App\SecureNotes\Exceptions\HardwareKeyUnavailable;
 use App\SecureNotes\Exceptions\InvalidCredentials;
 use App\SecureNotes\Exceptions\KeyringUnavailable;
 use App\SecureNotes\Tui\ListTab;
+use Closure;
 use InvalidArgumentException;
 use RuntimeException;
 use TheVosCache\McpSuite\Service\Server\ServiceError;
@@ -85,7 +86,7 @@ final class SecurityTab extends ListTab
                         return false;
                     }
                     try {
-                        $recovery = $editor->create($password);
+                        $new = $editor->prepare($password);
                     } catch (InvalidArgumentException|RuntimeException|ServiceError $problem) {
                         $this->dashboard->message->set($problem->getMessage(), true);
 
@@ -94,8 +95,7 @@ final class SecurityTab extends ListTab
                         sodium_memzero($password);
                         sodium_memzero($again);
                     }
-                    $this->dashboard->reload();
-                    $this->ask('Recovery key', "Write this recovery key down now; it is shown only once:\n\n{$recovery}", 'Done', fn () => null);
+                    $this->showRecoveryKey($new['recovery_key'], fn (): bool => $this->make($new['make']));
 
                     return true;
                 },
@@ -134,5 +134,24 @@ final class SecurityTab extends ListTab
             ),
             default => null,
         };
+    }
+
+    /**
+     * @param  Closure(): void  $make  stores the new keyring
+     */
+    private function make(Closure $make): bool
+    {
+        try {
+            $make();
+        } catch (RuntimeException|ServiceError $problem) {
+            $this->dashboard->message->set($problem->getMessage(), true);
+            $this->dashboard->reload();
+
+            return false;
+        }
+        $this->dashboard->message->set('The keyring is made.');
+        $this->dashboard->reload();
+
+        return true;
     }
 }

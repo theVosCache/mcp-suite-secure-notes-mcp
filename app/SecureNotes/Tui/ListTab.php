@@ -164,6 +164,29 @@ abstract class ListTab implements Tab
     }
 
     /**
+     * Shows a recovery key before the change that needs it is made, and goes on only when the user typed its end: a lost
+     * answer, a stray Enter or a lock can then not take it away unseen. Esc stops, and nothing is changed.
+     *
+     * @param  Closure(): bool  $then  makes the change; true when it was made
+     */
+    protected function showRecoveryKey(string $key, Closure $then): void
+    {
+        $this->openForm(
+            (new Form('Recovery key: write it down now, it is shown only here', "{$key}\n\nType its last 8 characters above to go on. Nothing is changed yet; Esc stops here."))
+                ->text('end', 'The last 8 characters of the recovery key'),
+            function (Form $form) use ($key, $then): bool {
+                if (strcasecmp(trim($form->value('end')), substr($key, -8)) !== 0) {
+                    $this->formError = 'These are not the last 8 characters of the recovery key above.';
+
+                    return false;
+                }
+
+                return $then();
+            },
+        );
+    }
+
+    /**
      * Runs a change through the API; false (and the error under the form) when the service refused it.
      *
      * @param  array<string, mixed>  $params

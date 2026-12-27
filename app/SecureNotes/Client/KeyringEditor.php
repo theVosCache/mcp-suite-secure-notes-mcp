@@ -32,15 +32,29 @@ final readonly class KeyringEditor
      */
     public function create(string $password): string
     {
+        $new = $this->prepare($password);
+        ($new['make'])();
+
+        return $new['recovery_key'];
+    }
+
+    /**
+     * A new keyring that is not stored yet, so that the user can write its recovery key down first.
+     *
+     * @return array{recovery_key: string, make: Closure(): void}
+     */
+    public function prepare(string $password): array
+    {
         $current = $this->service->call('keyring.get');
         throw_if($current['keyring'] !== null, RuntimeException::class, 'There already is a keyring.');
         $store = KeyringStore::inMemory(resolve(ContainerPaths::class), null);
         $recovery = (new CreateKeyring($store, resolve(Credentials::class), resolve(Keypairs::class), resolve(CryptoService::class)))->execute($password);
-        $this->send($store, null);
-        // Made here a moment ago: its public key is the one that belongs to it.
-        KeyringCheck::report($this->service, $store->get());
 
-        return $recovery;
+        return ['recovery_key' => $recovery, 'make' => function () use ($store): void {
+            $this->send($store, null);
+            // Made here a moment ago: its public key is the one that belongs to it.
+            KeyringCheck::report($this->service, $store->get());
+        }];
     }
 
     public function changePassword(UnlockCredentials $current, string $newPassword): void

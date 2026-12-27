@@ -6,6 +6,7 @@ use App\SecureNotes\Tui\Viewer\ReviewTab;
 use PhpTui\Term\KeyCode;
 use TheVosCache\McpSuite\Tui\TabbedViewer;
 use TheVosCache\McpSuite\Tui\Testing\Keys;
+use TheVosCache\McpSuite\Tui\Testing\Render;
 
 /**
  * The test's own temporary home (TestCase made it, with a cheap Argon2id). Kept under mdvrc's name, so its ported
@@ -50,4 +51,17 @@ function idleFor(TabbedViewer $viewer, int $seconds): void
 function looked(TabbedViewer $viewer): void
 {
     (new ReflectionProperty(ReviewTab::class, 'changedAt'))->setValue($viewer->activeTab()->tab, 0.0);
+}
+
+/**
+ * Reads the recovery key a screen shows, and types its end to go on, as the user does after writing it down.
+ */
+function typeRecoveryKey(TabbedViewer $viewer): string
+{
+    preg_match('/[0-9A-F]{8}(-[0-9A-F]{8}){7}/', Render::text($viewer->build(), 140, 40), $found);
+    expect($found)->not->toBe([], 'the whole key is on screen');
+    Keys::type($viewer, strtolower(substr($found[0], -8)));
+    Keys::press($viewer, KeyCode::Enter);
+
+    return $found[0];
 }

@@ -26,6 +26,7 @@ use App\SecureNotes\Enums\Protection;
 use App\SecureNotes\Enums\UnlockMethodType;
 use App\SecureNotes\Exceptions\DecryptionFailed;
 use App\SecureNotes\Exceptions\KeyringUnavailable;
+use App\SecureNotes\Server\Access\AccessToken;
 use App\SecureNotes\Server\HeldContainer;
 use App\SecureNotes\Server\ServiceState;
 use App\SecureNotes\Templates\TemplateStore;
@@ -324,6 +325,23 @@ final readonly class ContainerMethods implements Handler
     }
 
     /**
+     * The access tokens to a project hold its old master key, which opens nothing any more: they end here, so no screen
+     * shows them as working.
+     */
+    private function endTokens(ContainerConfig $project, Call $call): int
+    {
+        $before = count($this->state->tokens);
+        $this->state->tokens = array_filter($this->state->tokens, fn (AccessToken $token): bool => $token->projectId !== $project->id);
+        $ended = $before - count($this->state->tokens);
+        if ($ended > 0) {
+            $call->service->emit('access.changed', ['what' => 'ended', 'project' => $project->slug]);
+            $this->state->log->write("{$ended} access token(s) for project {$project->slug} ended with its protection change.");
+        }
+
+        return $ended;
+    }
+
+    /**
      * Move an unlocked (or plain) container to another protection, through a new vault generation under a new master
      * key. To `own` the client makes the records and the new key and sends the key sealed to the run key.
      *
@@ -370,9 +388,10 @@ final readonly class ContainerMethods implements Handler
             // Protected from outside its open viewer: it is locked now, and a locked viewer has no code and no calls.
             $this->state->wipe(ServiceState::keyOf($updated->kind->value, $updated->slug), $call->service, 'lock');
         }
+        $ended = $this->endTokens($updated, $call);
         $this->changed($call, $updated, 'protection');
 
-        return ['container' => $this->describe($updated)];
+        return ['container' => $this->describe($updated), 'tokens_ended' => $ended];
     }
 
     /**

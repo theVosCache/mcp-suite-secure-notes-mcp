@@ -10,6 +10,8 @@ use App\SecureNotes\Crypto\Unlock\Fido2\Fido2Runner;
 use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
 use App\SecureNotes\Data\ContainerConfig;
 use App\SecureNotes\Enums\Protection;
+use App\SecureNotes\Server\Access\AccessToken;
+use App\SecureNotes\Tui\Backend;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
 use PhpTui\Term\Event\CharKeyEvent;
@@ -216,17 +218,100 @@ it('gives the project its own password after the keyring\'s, and shows the recov
         Keys::press($viewer, KeyCode::Tab);
     }
     submitForm($viewer);
+    // The key first: nothing changes before the user typed its end, and Enter alone does not take it away.
+    Keys::press($viewer, KeyCode::Enter);
+    expect(storedProject('acme')->protection)->toBe(Protection::Keyring)->and(shown($viewer))->toContain('Recovery key: write it down now');
+    $recovery = typeRecoveryKey($viewer);
+    $viewer->tick();
     expect(storedProject('acme')->protection)->toBe(Protection::Own)
-        ->and(shown($viewer))->toContain('Write this recovery key down now')->toMatch('/[0-9A-F]{8}-[0-9A-F]{8}/')
         ->and($viewer->showsLockScreen())->toBeFalse()
         ->and($data->notes())->toHaveCount(1)
-        ->and($backend->caller->transcript())->not->toContain('own password')->not->toContain('keyring password');
+        ->and($backend->caller->transcript())->not->toContain('own password')->not->toContain('keyring password')->not->toContain($recovery)
+        ->and(shown($viewer))->not->toContain($recovery)->toContain('Protection own password');
 
-    Keys::press($viewer, KeyCode::Enter);
-    expect(shown($viewer))->not->toContain('recovery key down')->toContain('Protection own password');
     Keys::press($viewer, KeyCode::Esc);
     openScreen($viewer, 'own password');
+    expect($viewer->showsLockScreen())->toBeFalse();
+    Keys::press($viewer, KeyCode::Esc);
+    openScreen($viewer, $recovery);
     expect($viewer->showsLockScreen())->toBeFalse()->and($data->notes())->toHaveCount(1);
+});
+
+/** Fills in the change to an own password, up to its recovery key. */
+function askOwnPassword(TabbedViewer $viewer): void
+{
+    pickProtection($viewer, 0);
+    foreach (['keyring password', 'own password', 'own password'] as $secret) {
+        Keys::type($viewer, $secret);
+        Keys::press($viewer, KeyCode::Tab);
+    }
+    submitForm($viewer);
+}
+
+it('changes nothing when the user stops at the recovery key, or a lock takes the screen away', function (Closure $stop): void {
+    [$viewer] = settingsOf($this, PROTECTION);
+    askOwnPassword($viewer);
+    expect(shown($viewer))->toContain('Recovery key: write it down now');
+    $stop($this, $viewer);
+    $viewer->tick();
+
+    expect(storedProject('acme')->protection)->toBe(Protection::Keyring);
+    if ($viewer->showsLockScreen()) {
+        openScreen($viewer);
+    }
+    expect($viewer->showsLockScreen())->toBeFalse()->and($viewer->activeTab()->isEditing())->toBeFalse();
+})->with([
+    'Esc' => [fn (object $test, TabbedViewer $viewer) => Keys::press($viewer, KeyCode::Esc)],
+    'a lock' => [fn (object $test, TabbedViewer $viewer) => $test->cli->call('lock')],
+]);
+
+it('keeps the recovery key on screen when no answer comes, and says the change may have been made', function (): void {
+    $backend = new class(new InProcessBackend($this->svc->client('viewer'))) implements Backend
+    {
+        public function __construct(private readonly InProcessBackend $backend) {}
+
+        public function call(string $method, array $params = []): array
+        {
+            $answer = $this->backend->call($method, $params);
+            throw_if($method === 'container.protection', RuntimeException::class, 'The service did not answer.');
+
+            return $answer;
+        }
+
+        public function events(): array
+        {
+            return $this->backend->events();
+        }
+    };
+    $data = new ViewerData($backend, 'project', 'acme', notifier: new Notifier(fn (string $out) => null));
+    $data->open();
+    $viewer = ViewerScreen::viewer($data, fn (Closure $work, ?string $notice = null): mixed => $work());
+    openScreen($viewer);
+    Keys::press($viewer, KeyCode::BackTab);
+    Keys::press($viewer, KeyCode::Down, PROTECTION);
+    askOwnPassword($viewer);
+    $recovery = typeRecoveryKey($viewer);
+
+    expect(shown($viewer))->toContain($recovery)->and($data->message->text())->toContain('may have been made all the same')
+        ->and(storedProject('acme')->protection)->toBe(Protection::Own);
+    Keys::press($viewer, KeyCode::Esc, 2);
+    openScreen($viewer, $recovery);
+    expect($viewer->showsLockScreen())->toBeFalse();
+});
+
+it('ends the access tokens of the project with its protection, and says so', function (): void {
+    [$viewer, $data] = settingsOf($this, PROTECTION);
+    $token = fn (string $id, string $slug): AccessToken => new AccessToken($id, 99, 'codex', storedProject($slug)->id, $slug, $this->svc->now + 3600, [], [], []);
+    $this->svc->state()->tokens = ['a' => $token('a', 'acme'), 'b' => $token('b', 'other')];
+    $data->reload();
+    $viewer->tick();
+    expect($data->tokens)->toHaveCount(1);
+    pickProtection($viewer, 1);
+    Keys::type($viewer, 'keyring password');
+    submitForm($viewer);
+
+    expect($data->tokens)->toBe([])->and(array_keys($this->svc->state()->tokens))->toBe(['b'])
+        ->and($data->message->text())->toContain('1 access token ended');
 });
 
 it('takes the password away after asking for it, and puts the project back on the keyring', function (): void {

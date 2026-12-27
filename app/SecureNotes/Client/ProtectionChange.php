@@ -56,18 +56,21 @@ final readonly class ProtectionChange
 
     /**
      * To the keyring, or to no password at all.
+     *
+     * @return int how many access tokens ended with it
      */
-    public function to(ContainerConfig $config, Protection $protection): void
+    public function to(ContainerConfig $config, Protection $protection): int
     {
-        $this->service->call('container.protection', ['kind' => $config->kind->value, 'slug' => $config->slug, 'protection' => $protection->value]);
+        return $this->send(['kind' => $config->kind->value, 'slug' => $config->slug, 'protection' => $protection->value]);
     }
 
     /**
-     * To its own password: the new master key goes to the service sealed to its run key.
+     * Prepares the change to its own password, so that the user can write the recovery key down before anything changes:
+     * the new master key goes to the service sealed to its run key.
      *
-     * @return string the recovery key, to show once
+     * @return array{recovery_key: string, change: array<string, mixed>} the change is for send()
      */
-    public function toOwnPassword(ContainerConfig $config, string $runKey, #[SensitiveParameter] string $password): string
+    public function toOwnPassword(ContainerConfig $config, string $runKey, #[SensitiveParameter] string $password): array
     {
         $enrolled = resolve(Credentials::class)->enroll($password);
         $masterKey = $enrolled['master_key'];
@@ -76,14 +79,22 @@ final readonly class ProtectionChange
         } finally {
             resolve(CryptoService::class)->wipe($masterKey);
         }
-        $this->service->call('container.protection', [
+
+        return ['recovery_key' => $enrolled['recovery_key'], 'change' => [
             'kind' => $config->kind->value,
             'slug' => $config->slug,
             'protection' => Protection::Own->value,
             'encryption' => $enrolled['encryption']->toArray(),
             'sealed_key' => $sealed,
-        ]);
+        ]];
+    }
 
-        return $enrolled['recovery_key'];
+    /**
+     * @param  array<string, mixed>  $change
+     * @return int how many access tokens ended with it
+     */
+    public function send(array $change): int
+    {
+        return (int) ($this->service->call('container.protection', $change)['tokens_ended'] ?? 0);
     }
 }

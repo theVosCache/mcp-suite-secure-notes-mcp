@@ -40,6 +40,11 @@ versioning.
   `version`, which `review.approve` and `review.revert` ask for): a note an AI changes meanwhile is shown again first.
 - The screens draw no control characters from notes, client names or reasons, so an AI's text cannot steer the terminal.
 - A list keeps its selected item when rows are added or removed above it.
+- The dashboard and Settings show a new recovery key before anything is made or changed, and go on only when you typed
+  its last 8 characters.
+- Changing a project's protection ends its access tokens: they held the old key.
+- Deleting a note in a viewer is refused when it changed after the question came up.
+- A linked space is found by its slug first, and by its name only when no slug matches.
 - A wrong PIN is tried on one security key only, also when more keys are set up: a key allows only a few wrong PINs.
 - An unlock fails, and locks again, when the notes cannot be read; before, the viewer opened without notes.
 - The TUI package is 0.5.0, which has the lock screen.

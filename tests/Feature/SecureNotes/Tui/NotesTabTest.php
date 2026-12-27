@@ -187,7 +187,7 @@ it('writes, edits and deletes a note from the tab', function (): void {
     [$viewer, $data] = notesOf($this);
     Keys::press($viewer, KeyCode::Down);
     Keys::type($viewer, 'n');
-    expect(screenText($viewer))->toContain('New note: title *')->toContain('Folder (optional')->toContain('php');
+    expect(screenText($viewer))->toContain('New note in Project Acme: title *')->toContain('Folder (optional')->toContain('php');
     Keys::type($viewer, 'Testing');
     Keys::press($viewer, KeyCode::Tab, 2);
     Keys::type($viewer, 'How we test.');
@@ -221,7 +221,7 @@ it('makes a table and goes straight to its editor', function (): void {
     Keys::press($viewer, KeyCode::End);
     Keys::press($viewer, KeyCode::Down, 5);
     Keys::type($viewer, 't');
-    expect(screenText($viewer))->toContain('New table: title *')->toContain('Columns, separated by commas');
+    expect(screenText($viewer))->toContain('New table in Space Team: title *')->toContain('Columns, separated by commas');
     Keys::type($viewer, 'Systems');
     Keys::press($viewer, KeyCode::Tab, 2);
     Keys::type($viewer, 'What runs where.');
@@ -248,7 +248,7 @@ it('keeps the marker of a note an AI wrote, and drops it when the user edits it'
     $ai->call('notes.create', ['title' => 'Plan', 'summary' => 'x', 'body' => 'From the AI.']);
     $viewer->tick();
     Keys::press($viewer, KeyCode::Up, 5);
-    expect(tree($viewer)[0])->toBe(' >   Plan ◆ new')->and(screenText($viewer))->toContain('Unreviewed (new by claude-code,');
+    expect(tree($viewer)[0])->toBe(' > ◆ Plan · new')->and(screenText($viewer))->toContain('Unreviewed (new by claude-code,');
 
     Keys::type($viewer, 'e');
     Keys::type($viewer, 'A ');
@@ -259,7 +259,7 @@ it('keeps the marker of a note an AI wrote, and drops it when the user edits it'
 it('only reads a space with a read link, and says how to change that', function (): void {
     wrote($this, 'Handbook', slug: 'docs', kind: 'space');
     [$viewer, $data] = notesOf($this);
-    Keys::press($viewer, KeyCode::Down);
+    Keys::press($viewer, KeyCode::Down, 2);
     foreach (['n', 't', 'e', 'd'] as $key) {
         $data->message->set('');
         Keys::type($viewer, $key);
@@ -330,4 +330,86 @@ it('shows exactly what the MCP tool notes_index gives an AI', function (): void 
     $session->text('target_use', ['code' => $data->unlocker->code]);
 
     expect(AiJson::encode($data->index))->toBe($session->text('notes_index'));
+});
+
+it('writes the first note of a project in the project, not in a linked space', function (string $key): void {
+    [$viewer, $data] = notesOf($this);
+    expect(tree($viewer))->toBe([' >   Project Acme (no notes yet)', '   ▾ Space Docs (read, 0)', '   ▾ Space Team (write, 0)'])
+        ->and(screenText($viewer))->toContain('n writes the first one here');
+    Keys::type($viewer, $key);
+    expect(screenText($viewer))->toContain('in Project Acme: title');
+    Keys::type($viewer, 'First');
+    Keys::press($viewer, KeyCode::Tab, 2);
+    Keys::type($viewer, 'x');
+    Keys::press($viewer, KeyCode::Tab);
+    Keys::type($viewer, 'Name');
+    saveWithCtrlS($viewer);
+
+    expect(array_column($data->notes(), 'path'))->toBe(['First'])->and($data->spaceNotes('team'))->toBe([]);
+    Keys::press($viewer, KeyCode::Esc);
+    expect(implode("\n", tree($viewer)))->toContain('First')->not->toContain('no notes yet');
+})->with(['n', 't']);
+
+it('does not delete a note that changed while the question was open', function (): void {
+    $note = wrote($this, 'Mine');
+    [$viewer, $data] = notesOf($this);
+    Keys::type($viewer, 'd');
+    $this->cli->call('notes.update', ['kind' => 'project', 'slug' => 'acme', 'id' => $note['id'], 'body' => 'Something else now']);
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Right);
+    Keys::press($viewer, KeyCode::Enter);
+    $viewer->tick();
+    expect($data->notes())->toHaveCount(1)->and($data->message->text())->toContain('changed elsewhere');
+});
+
+it('keeps two spaces apart when one is named as the other\'s slug', function (): void {
+    $this->cli->call('container.link.mode', ['project' => 'acme', 'space' => 'docs', 'mode' => 'write']);
+    wrote($this, 'In team', slug: 'team', kind: 'space');
+    wrote($this, 'In docs', slug: 'docs', kind: 'space');
+    $this->cli->call('container.rename', ['kind' => 'space', 'slug' => 'team', 'name' => 'Alpha']);
+    $this->cli->call('container.rename', ['kind' => 'space', 'slug' => 'docs', 'name' => 'Team']);
+    [$viewer, $data] = notesOf($this);
+    expect(tree($viewer))->toBe([' >   Project Acme (no notes yet)', '   ▾ Space Alpha (write, 1)', '       In team', '   ▾ Space Team (write, 1)', '       In docs']);
+
+    $viewerCall = $data->backend->call('notes.create', ['space' => 'team', 'title' => 'New', 'summary' => 'x', 'body' => 'y']);
+    expect($viewerCall['note']['title'])->toBe('New')->and(array_column($this->cli->call('notes.list', ['kind' => 'space', 'slug' => 'team'])['notes'], 'title'))->toContain('New');
+    // A name still works when no slug is called that.
+    expect($data->backend->call('notes.list', ['space' => 'alpha'])['notes'])->toHaveCount(2);
+});
+
+it('does not open a form for a locked space', function (): void {
+    $this->cli->call('container.create', ['name' => 'Vault', 'kind' => 'space', 'protection' => 'keyring']);
+    $this->cli->call('container.link', ['project' => 'acme', 'space' => 'vault', 'mode' => 'write']);
+    [$viewer, $data] = notesOf($this);
+    Keys::press($viewer, KeyCode::Down, 5);
+    expect(tree($viewer)[3])->toContain('Vault');
+    Keys::type($viewer, 'n');
+    expect($viewer->activeTab()->isEditing())->toBeFalse()->and($data->message->text())->toContain('unlock it in the Spaces tab first');
+});
+
+it('says that an AI wrote a table, and shows the marker first on a small terminal', function (): void {
+    [$viewer, $data] = notesOf($this, 'space', 'team');
+    $ai = $this->svc->client('mcp', 'claude-code');
+    $ai->call('session.use', ['code' => $data->unlocker->code]);
+    $ai->call('notes.create', ['format' => 'table', 'title' => 'Systems', 'summary' => str_repeat('A long summary ', 8), 'columns' => ['Name'], 'rows' => [['Name' => 'ERP']]]);
+    $viewer->tick();
+    expect(Render::text($viewer->build(), 80, 24))->toContain('claude-code')->toContain('ERP');
+
+    [$project, $acme] = notesOf($this);
+    $other = $this->svc->client('mcp', 'claude-code');
+    $other->call('session.use', ['code' => $acme->unlocker->code]);
+    $other->call('notes.create', ['title' => 'A title that is too long for the tree', 'summary' => 'x', 'body' => 'y']);
+    $project->tick();
+    expect(Render::text($project->build(), 80, 24))->toContain('◆ A title');
+});
+
+it('shows the raw index to its last line with wide characters', function (): void {
+    foreach (range(1, 6) as $number) {
+        $this->cli->call('notes.create', ['kind' => 'project', 'slug' => 'acme', 'title' => "N{$number}", 'summary' => str_repeat('東京都港区六本木', 12), 'body' => 'x']);
+    }
+    [$viewer] = notesOf($this, tab: 4);
+    Keys::type($viewer, 'r');
+    Keys::press($viewer, KeyCode::End);
+    $lines = explode("\n", rtrim(Render::text($viewer->build(), 80, 24)));
+    expect(implode("\n", array_slice($lines, -6)))->toMatch('/│ }\s+│/');
 });

@@ -38,6 +38,14 @@ final readonly class TreeRow
         return $this->space !== null && $this->folderPath === null && $this->note === null;
     }
 
+    /**
+     * The row of the project itself, shown while it has no notes of its own: a place to write the first one.
+     */
+    public function isProject(): bool
+    {
+        return $this->space === null && $this->folderPath === null && $this->note === null;
+    }
+
     public static function folderKey(string $path, ?string $space = null): string
     {
         return self::scope($space).'folder:'.$path;

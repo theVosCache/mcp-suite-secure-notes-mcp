@@ -7,6 +7,7 @@ namespace App\SecureNotes\Notes;
 use App\SecureNotes\Containers\ContainerSession;
 use App\SecureNotes\Data\Note;
 use App\SecureNotes\Exceptions\SessionLocked;
+use App\SecureNotes\Support\PickSpace;
 use InvalidArgumentException;
 
 /**
@@ -58,7 +59,7 @@ final class NoteOperations
             'notes_get' => ['note' => $this->shown($notes->get($this->string($arguments, 'id')) ?? throw new InvalidArgumentException('Note not found.'), $byUser)],
             'notes_create' => ['note' => $this->shown($this->create($notes, $arguments), $byUser)],
             'notes_update' => ['note' => $this->shown($this->update($notes, $arguments), $byUser)],
-            'notes_delete' => $this->delete($notes, $this->string($arguments, 'id')),
+            'notes_delete' => $this->delete($notes, $this->string($arguments, 'id'), $this->optionalString($arguments, 'expected_updated_at')),
             'notes_rows_add' => $this->addRows($notes, $arguments, $byUser),
             'notes_row_update' => ['note' => $this->shown($notes->updateRow(
                 $this->string($arguments, 'id'),
@@ -105,12 +106,7 @@ final class NoteOperations
         }
 
         $project = $session->config()->name;
-        $space = null;
-        foreach ($spaces as $linked) {
-            if ($linked->slug === trim($name) || strcasecmp($linked->name, trim($name)) === 0) {
-                $space = $linked;
-            }
-        }
+        $space = PickSpace::from($spaces, $name);
         if ($space === null) {
             $names = array_map(fn (LinkedSpace $space): string => $space->name, $spaces);
 
@@ -284,9 +280,9 @@ final class NoteOperations
     /**
      * @return array<string, mixed>
      */
-    private function delete(NoteService $notes, string $id): array
+    private function delete(NoteService $notes, string $id, ?string $expectedUpdatedAt): array
     {
-        if ($notes->delete($id)) {
+        if ($notes->delete($id, $expectedUpdatedAt)) {
             return ['deleted' => $id];
         }
 

@@ -100,7 +100,7 @@ abstract class ViewerListTab extends ListTab
 
             return;
         }
-        $this->noteForm = new NoteForm(Note::MARKDOWN, $note);
+        $this->noteForm = new NoteForm(Note::MARKDOWN, $note, place: $this->place($space));
         $this->noteSpace = $space;
     }
 
@@ -110,6 +110,11 @@ abstract class ViewerListTab extends ListTab
     protected function mayWrite(?string $space): bool
     {
         $linked = $space === null ? null : $this->viewer->space($space);
+        if ($linked !== null && $linked['locked']) {
+            $this->viewer->message->set("The space '{$linked['name']}' is locked: unlock it in the Spaces tab first.", true);
+
+            return false;
+        }
         if ($linked === null || $linked['mode'] === 'write') {
             return true;
         }
@@ -124,7 +129,7 @@ abstract class ViewerListTab extends ListTab
     protected function newNote(string $format, ?string $folder, ?string $space): void
     {
         if ($this->mayWrite($space)) {
-            $this->noteForm = new NoteForm($format, folder: $folder);
+            $this->noteForm = new NoteForm($format, folder: $folder, place: $this->place($space));
             $this->noteSpace = $space;
         }
     }
@@ -135,6 +140,12 @@ abstract class ViewerListTab extends ListTab
      * @param  array<string, mixed>  $note
      */
     protected function noteSaved(array $note, ?string $space): void {}
+
+    /** Where a note is or goes, as the form's heading names it. */
+    private function place(?string $space): string
+    {
+        return $space === null ? $this->viewer->title() : 'Space '.($this->viewer->space($space)['name'] ?? $space);
+    }
 
     /** What the status line says after the form saved this note. */
     protected function savedMessage(string $title): string

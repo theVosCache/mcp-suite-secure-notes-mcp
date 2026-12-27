@@ -17,7 +17,10 @@ use PhpTui\Term\Event\MouseEvent;
 use PhpTui\Term\KeyCode;
 use PhpTui\Term\KeyModifiers;
 use PhpTui\Term\MouseEventKind;
+use PhpTui\Tui\Extension\Core\Widget\Buffer\BufferContext;
+use PhpTui\Tui\Extension\Core\Widget\BufferWidget;
 use PhpTui\Tui\Extension\Core\Widget\GridWidget;
+use PhpTui\Tui\Extension\Core\Widget\ParagraphWidget;
 use PhpTui\Tui\Layout\Constraint;
 use PhpTui\Tui\Style\Modifier;
 use PhpTui\Tui\Text\Line;
@@ -143,9 +146,11 @@ final class NotesTab extends ViewerListTab
             $fold = $row->expanded ? '▾ ' : '▸ ';
 
             return $indent.match (true) {
+                $row->isProject() => "  {$row->label} (no notes yet)",
                 $row->isSpace() => $row->locked ? "🔒 Space {$row->label} ({$row->mode}, locked)" : "{$fold}Space {$row->label} ({$row->mode}, {$row->noteCount})",
                 $row->isFolder() => "{$fold}{$row->label} ({$row->noteCount})",
-                default => ($row->note?->isTable() ? '▦ ' : '  ').$row->label.($row->note?->review === null ? '' : ' ◆ '.$row->note->review->label()),
+                // The marks come first: a long title may push the rest out of a narrow tree.
+                default => ($row->note?->review === null ? '' : '◆ ').($row->note?->isTable() ? '▦ ' : ($row->note?->review === null ? '  ' : '')).$row->label.($row->note?->review === null ? '' : ' · '.$row->note->review->label()),
             };
         }, $this->rows);
     }
@@ -155,6 +160,9 @@ final class NotesTab extends ViewerListTab
         $row = $this->row();
         if (! $row instanceof TreeRow) {
             return '';
+        }
+        if ($row->isProject()) {
+            return "{$row->label} has no notes of its own yet.\n\nn writes the first one here, t makes a table.";
         }
         if ($row->isSpace()) {
             return "Space: {$row->label}\n".($row->locked
@@ -195,17 +203,15 @@ final class NotesTab extends ViewerListTab
             $this->tableView->reset();
         }
         $count = count($table->rows);
-        $meta = implode("\n", array_filter([
-            $row->note->title,
-            $row->note->review === null ? null : $this->reviewLine($row->note->review),
-            $row->note->folder === null ? null : 'Folder: '.$row->note->folder,
-            'Summary: '.($row->note->summary ?? '-'),
-        ], fn (?string $line): bool => $line !== null));
 
-        return Theme::pane('Preview · table · '.$count.' '.($count === 1 ? 'row' : 'rows').' · e or Enter edits', GridWidget::default()
-            ->direction(Direction::Vertical)
-            ->constraints(Constraint::length(substr_count($meta, "\n") + ($row->note->review === null ? 2 : 4)), Constraint::min(3))
-            ->widgets(Theme::text($meta, Theme::muted()), $this->tableView->widget($table)));
+        return Theme::pane('Preview · table · '.$count.' '.($count === 1 ? 'row' : 'rows').' · e or Enter edits', BufferWidget::new(function (BufferContext $context) use ($row, $table): void {
+            // The head as high as its text needs at this width, but never more than half: the table must show too.
+            $head = array_slice($this->head($row->note, max(1, $context->area->width)), 0, max(1, intdiv($context->area->height, 2)));
+            $context->draw(GridWidget::default()
+                ->direction(Direction::Vertical)
+                ->constraints(Constraint::length(count($head) + 1), Constraint::min(0))
+                ->widgets(ParagraphWidget::fromLines(...$head), $this->tableView->widget($table)));
+        }));
     }
 
     protected function keys(): string
@@ -262,7 +268,8 @@ final class NotesTab extends ViewerListTab
         }
         $note = $row->note;
         $this->ask('Delete note', "Delete '{$note->title}'? This cannot be undone.", 'Delete', function () use ($note, $space): void {
-            $this->viewer->act('notes.delete', ['id' => $note->id, ...($space === null ? [] : ['space' => $space])], "Deleted '{$note->title}'.");
+            // Only as it was when the question came up: a change since then was not seen.
+            $this->viewer->act('notes.delete', ['id' => $note->id, 'expected_updated_at' => $note->updatedAt, ...($space === null ? [] : ['space' => $space])], "Deleted '{$note->title}'.");
         });
     }
 
@@ -276,6 +283,7 @@ final class NotesTab extends ViewerListTab
             match (true) {
                 $code === KeyCode::Delete => $this->key('d'),
                 $row?->note instanceof Note => $this->key('e'),
+                $row?->isProject() === true => $this->viewer->message->set('Press n to write the first note of this project.'),
                 $row instanceof TreeRow => $this->fold($row, $row->expanded),
                 default => null,
             };
@@ -343,7 +351,7 @@ final class NotesTab extends ViewerListTab
     private function unfoldOrEnter(): void
     {
         $row = $this->row();
-        if (! $row instanceof TreeRow || $row->note instanceof Note || $row->locked) {
+        if (! $row instanceof TreeRow || $row->note instanceof Note || $row->isProject() || $row->locked) {
             return;
         }
         $row->expanded ? $this->select($this->selected + 1) : $this->fold($row, false);
@@ -431,6 +439,9 @@ final class NotesTab extends ViewerListTab
     {
         $tree = new NoteTree;
         $this->rows = $tree->rows($this->notes[(string) $this->only] ?? [], $this->folded);
+        if ($this->rows === [] && $this->only === null && $this->viewer->spaces() !== []) {
+            $this->rows[] = new TreeRow('project', 0, $this->viewer->title(), null, null);
+        }
         foreach ($this->only === null ? $this->viewer->spaces() : [] as $space) {
             $slug = (string) $space['slug'];
             $key = TreeRow::spaceKey($slug);

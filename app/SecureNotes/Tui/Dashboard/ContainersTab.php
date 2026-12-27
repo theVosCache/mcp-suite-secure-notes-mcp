@@ -186,29 +186,25 @@ final class ContainersTab extends ListTab
         if ($template !== '') {
             $params['template'] = $template;
         }
-        $recovery = null;
-        if ($params['protection'] === 'own') {
-            $password = $form->value('password');
+        $make = fn (): bool => $this->change('container.create', $params, "Made {$params['kind']} {$params['name']}.");
+        if ($params['protection'] !== 'own') {
             $form->clearSecrets();
-            try {
-                $records = OwnRecords::make($password);
-            } catch (InvalidArgumentException $problem) {
-                $this->dashboard->message->set($problem->getMessage(), true);
 
-                return false;
-            } finally {
-                sodium_memzero($password);
-            }
-            $params += ['encryption' => $records['encryption'], 'keypair' => $records['keypair']];
-            $recovery = $records['recovery_key'];
+            return $make();
         }
+        $password = $form->value('password');
         $form->clearSecrets();
-        if (! $this->change('container.create', $params, "Made {$params['kind']} {$params['name']}.")) {
+        try {
+            $records = OwnRecords::make($password);
+        } catch (InvalidArgumentException $problem) {
+            $this->dashboard->message->set($problem->getMessage(), true);
+
             return false;
+        } finally {
+            sodium_memzero($password);
         }
-        if ($recovery !== null) {
-            $this->ask('Recovery key', "Write this recovery key down now; it is shown only once:\n\n{$recovery}", 'Done', fn () => null);
-        }
+        $params += ['encryption' => $records['encryption'], 'keypair' => $records['keypair']];
+        $this->showRecoveryKey($records['recovery_key'], fn (): bool => $this->change('container.create', $params, "Made {$params['kind']} {$params['name']}."));
 
         return true;
     }

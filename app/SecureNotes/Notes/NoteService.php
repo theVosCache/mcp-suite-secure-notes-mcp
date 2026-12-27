@@ -224,9 +224,9 @@ final readonly class NoteService
      * @return bool true when it is gone; false when an AI working through a project only asked for it (the note
      *              stays, marked, until the user approves or rejects the deletion)
      */
-    public function delete(string $id): bool
+    public function delete(string $id, ?string $expectedUpdatedAt = null): bool
     {
-        $current = $this->get($id) ?? throw new InvalidArgumentException('Note not found.');
+        $current = $this->current($id, $expectedUpdatedAt);
 
         // A note an AI created and nobody reviewed yet may go at once; a reviewed one waits for the user.
         if ($this->writer->needsReview() && $current->review?->status !== NoteReview::NEW) {

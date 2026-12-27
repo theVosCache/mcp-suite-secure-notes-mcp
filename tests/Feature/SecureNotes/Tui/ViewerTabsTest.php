@@ -306,7 +306,7 @@ it('approves, reverts after asking, edits and so approves, and deletes after ask
 
     $write('Edit');
     Keys::type($viewer, 'e');
-    expect(flat($viewer))->toContain('Edit note: title')->toContain('Body (markdown)');
+    expect(flat($viewer))->toContain('Edit note in Project Acme: title')->toContain('Body (markdown)');
     Keys::press($viewer, KeyCode::Tab, 3);
     Keys::type($viewer, ', and me');
     ctrlS($viewer);
