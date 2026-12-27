@@ -180,6 +180,7 @@ abstract class ListTab implements Tab
 
                     return false;
                 }
+                $this->formError = '';
 
                 return $then();
             },

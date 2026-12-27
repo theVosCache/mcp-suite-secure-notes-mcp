@@ -20,7 +20,6 @@ use PhpTui\Tui\Layout\Constraint;
 use PhpTui\Tui\Widget\Direction;
 use PhpTui\Tui\Widget\Widget;
 use RuntimeException;
-use TheVosCache\McpSuite\Service\Server\ServiceError;
 use TheVosCache\McpSuite\Tui\Form;
 use Throwable;
 
@@ -268,9 +267,7 @@ final class SettingsTab extends ViewerListTab
                 $this->check(Protection::Keyring, $typed['keyring'], $change->checkKeyring(...));
             }
             if ($typed['new'] === null) {
-                $this->changed($target, $change->to($config, $target));
-
-                return true;
+                return $this->send($target, fn (): int => $change->to($config, $target));
             }
             $own = $change->toOwnPassword($config, (string) base64_decode((string) $this->viewer->opened['run_key'], true), $typed['new']);
         } catch (RuntimeException|InvalidArgumentException $problem) {
@@ -285,41 +282,52 @@ final class SettingsTab extends ViewerListTab
             }
             unset($secret);
         }
-        $this->showRecoveryKey($own['recovery_key'], fn (): bool => $this->sendOwn($change, $own['change']));
+        $this->showRecoveryKey($own['recovery_key'], fn (): bool => $this->send($target, fn (): int => $change->send($own['change'])));
 
         return true;
     }
 
     /**
-     * Sends the change to an own password, after the user wrote the recovery key down. The key stays on screen when it
-     * fails: without an answer nobody knows here whether it was made.
+     * Makes the change. When that fails, the service is asked what the protection is now: an answer can get lost after
+     * the change was made, and a resent call is refused then.
      *
-     * @param  array<string, mixed>  $own
+     * @param  Closure(): int  $change  gives how many access tokens ended with it
      */
-    private function sendOwn(ProtectionChange $change, array $own): bool
+    private function send(Protection $target, Closure $change): bool
     {
         try {
-            $ended = $change->send($own);
-        } catch (ServiceError $refused) {
-            $this->viewer->message->set($refused->getMessage(), true);
-
-            return false;
+            $ended = $change();
         } catch (RuntimeException $problem) {
-            $this->viewer->message->set($problem->getMessage().' The change may have been made all the same: then the new password and this recovery key open the project.', true);
-            $this->viewer->reload();
+            try {
+                $now = $this->viewer->unlocker->refresh()['container']['config']['protection'];
+            } catch (RuntimeException) {
+                $this->viewer->reload();
+                // Closes the form: what it says ("nothing is changed yet") may no longer be true.
+                $this->ask('No answer from the service', 'The protection may have been changed to '.$target->label().' all the same: nobody could say so here.'
+                    .($target === Protection::Own ? ' If so, the new password opens the project, and the recovery key you wrote down.' : '')
+                    ."\n\nLook at Protection in this tab when the service answers again.\n\n(".$problem->getMessage().')', 'OK', fn () => null);
 
-            return false;
+                return true;
+            }
+            if ($now !== $target->value) {
+                $this->viewer->message->set('Nothing was changed: '.$problem->getMessage(), true);
+
+                return false;
+            }
+            $this->changed($target, 'The answer got lost, but the change was made.');
+
+            return true;
         }
-        $this->changed(Protection::Own, $ended);
+        $this->changed($target, $ended === 0 ? '' : Format::count($ended, 'access token').' ended: the old key opens nothing any more.');
 
         return true;
     }
 
-    private function changed(Protection $target, int $tokensEnded): void
+    private function changed(Protection $target, string $more): void
     {
         $this->viewer->reload();
         $this->viewer->tick();
-        $this->viewer->message->set("The project now uses: {$target->label()}.".($tokensEnded === 0 ? '' : ' '.Format::count($tokensEnded, 'access token').' ended: the old key opens nothing any more.'));
+        $this->viewer->message->set(trim("The project now uses: {$target->label()}. {$more}"));
     }
 
     /**

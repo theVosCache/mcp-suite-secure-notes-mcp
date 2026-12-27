@@ -17,6 +17,7 @@ use App\SecureNotes\Tui\Viewer\ViewerScreen;
 use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\KeyCode;
 use PhpTui\Term\KeyModifiers;
+use Tests\Support\FailingBackend;
 use Tests\Support\FakeFido2Runner;
 use Tests\Support\InProcess;
 use Tests\Support\InProcessBackend;
@@ -265,15 +266,28 @@ it('changes nothing when the user stops at the recovery key, or a lock takes the
     'a lock' => [fn (object $test, TabbedViewer $viewer) => $test->cli->call('lock')],
 ]);
 
-it('keeps the recovery key on screen when no answer comes, and says the change may have been made', function (): void {
-    $backend = new class(new InProcessBackend($this->svc->client('viewer'))) implements Backend
+/**
+ * A viewer on its Protection row whose service makes a protection change, but whose answer gets lost.
+ *
+ * @return array{TabbedViewer, ViewerData}
+ */
+function losingAnswers(object $test, bool $alsoAfter): array
+{
+    $backend = new class(new InProcessBackend($test->svc->client('viewer')), $alsoAfter) implements Backend
     {
-        public function __construct(private readonly InProcessBackend $backend) {}
+        private bool $gone = false;
+
+        public function __construct(private readonly InProcessBackend $backend, private readonly bool $alsoAfter) {}
 
         public function call(string $method, array $params = []): array
         {
+            throw_if($this->gone && $this->alsoAfter, RuntimeException::class, 'The service did not answer.');
             $answer = $this->backend->call($method, $params);
-            throw_if($method === 'container.protection', RuntimeException::class, 'The service did not answer.');
+            if ($method === 'container.protection') {
+                $this->gone = true;
+
+                throw new RuntimeException('The service did not answer.');
+            }
 
             return $answer;
         }
@@ -289,14 +303,53 @@ it('keeps the recovery key on screen when no answer comes, and says the change m
     openScreen($viewer);
     Keys::press($viewer, KeyCode::BackTab);
     Keys::press($viewer, KeyCode::Down, PROTECTION);
+
+    return [$viewer, $data];
+}
+
+it('finds out that a change was made when its answer got lost', function (): void {
+    [$viewer, $data] = losingAnswers($this, alsoAfter: false);
     askOwnPassword($viewer);
     $recovery = typeRecoveryKey($viewer);
-
-    expect(shown($viewer))->toContain($recovery)->and($data->message->text())->toContain('may have been made all the same')
-        ->and(storedProject('acme')->protection)->toBe(Protection::Own);
-    Keys::press($viewer, KeyCode::Esc, 2);
+    expect(storedProject('acme')->protection)->toBe(Protection::Own)
+        ->and($data->message->text())->toBe('The project now uses: own password. The answer got lost, but the change was made.')
+        ->and(Render::text($viewer->build(), 80, 24))->not->toContain('Nothing is changed yet');
+    Keys::press($viewer, KeyCode::Esc);
     openScreen($viewer, $recovery);
     expect($viewer->showsLockScreen())->toBeFalse();
+});
+
+it('says that a change may have been made when the service stays silent', function (int $right, string $label): void {
+    [$viewer] = losingAnswers($this, alsoAfter: true);
+    if ($right === 0) {
+        askOwnPassword($viewer);
+        typeRecoveryKey($viewer);
+    } else {
+        pickProtection($viewer, $right);
+        Keys::type($viewer, 'keyring password');
+        $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+    }
+    $text = trim((string) preg_replace('/[\s│]+/u', ' ', Render::text($viewer->build(), 80, 24)));
+    expect($text)->toContain('No answer from the service')->toContain("may have been changed to {$label}")->not->toContain('Nothing is changed yet');
+})->with([[0, 'own password'], [1, 'no password']]);
+
+it('says that nothing was changed when the service refuses it, and keeps the recovery key on screen', function (): void {
+    $backend = new FailingBackend(new InProcessBackend($this->svc->client('viewer')));
+    $data = new ViewerData($backend, 'project', 'acme', notifier: new Notifier(fn (string $out) => null));
+    $data->open();
+    $viewer = ViewerScreen::viewer($data, fn (Closure $work, ?string $notice = null): mixed => $work());
+    openScreen($viewer);
+    Keys::press($viewer, KeyCode::BackTab);
+    Keys::press($viewer, KeyCode::Down, PROTECTION);
+    askOwnPassword($viewer);
+    $backend->fails = 'container.protection';
+    $recovery = typeRecoveryKey($viewer);
+    expect($data->message->text())->toBe('Nothing was changed: No container.protection today.')->and(shown($viewer))->toContain($recovery)
+        ->and(storedProject('acme')->protection)->toBe(Protection::Keyring);
+
+    $backend->fails = null;
+    submitForm($viewer);
+    expect(storedProject('acme')->protection)->toBe(Protection::Own);
 });
 
 it('ends the access tokens of the project with its protection, and says so', function (): void {

@@ -10,6 +10,7 @@ use App\SecureNotes\Tui\Format;
 use App\SecureNotes\Tui\Launch\Launcher;
 use App\SecureNotes\Tui\ListTab;
 use Closure;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use PhpTui\Term\KeyCode;
 use PhpTui\Tui\Extension\Core\Widget\GridWidget;
@@ -191,6 +192,14 @@ final class ContainersTab extends ListTab
             $form->clearSecrets();
 
             return $make();
+        }
+        // Before the recovery key is made and written down: the service would refuse it only after that.
+        foreach ($this->dashboard->containers as $container) {
+            if ($container['kind'] === $params['kind'] && (strcasecmp((string) $container['name'], $params['name']) === 0 || $container['slug'] === Str::slug($params['name']))) {
+                $this->dashboard->message->set("There already is a {$params['kind']} '{$container['name']}'.", true);
+
+                return false;
+            }
         }
         $password = $form->value('password');
         $form->clearSecrets();

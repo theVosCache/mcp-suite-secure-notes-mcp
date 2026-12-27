@@ -102,6 +102,10 @@ it('makes a project with its own password only after its recovery key is confirm
     typeRecoveryKey($viewer);
     $viewer->tick();
     expect($data->containers[0])->toMatchArray(['slug' => 'vault', 'protection' => 'own'])->and($viewer->activeTab()->isEditing())->toBeFalse();
+
+    // A name that is taken is refused before a key is made.
+    $fill();
+    expect($data->message->text())->toBe("There already is a project 'Vault'.")->and(Render::text($viewer->build(), 120))->not->toContain('Recovery key: write');
 });
 
 it('starts locked with a keyring, opens with its password, and holds nothing', function (): void {
