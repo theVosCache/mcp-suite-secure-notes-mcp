@@ -47,6 +47,7 @@ final class SecureNotesService extends ServiceDefinition
         'container.list', 'container.check', 'keyring.get', 'keyring.verified',
         'tui.open', 'unlock', 'lock', 'tui.activity', 'tui.code.renew', 'tui.ai.list', 'tui.ai.drop', 'tui.calls',
         'container.records.replace', 'container.protection',
+        'container.rename', 'container.template', 'container.link', 'container.unlink', 'container.link.mode', 'template.list',
         'notes.index', 'notes.list', 'notes.get', 'notes.create', 'notes.update', 'notes.delete',
         'notes.rows.add', 'notes.row.update', 'notes.rows.delete',
         'project_info.get', 'project_info.update', 'project_info.requests', 'project_info.approve', 'project_info.deny',

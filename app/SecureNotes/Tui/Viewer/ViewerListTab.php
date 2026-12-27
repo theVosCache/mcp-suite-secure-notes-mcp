@@ -118,6 +118,24 @@ abstract class ViewerListTab extends ListTab
         return false;
     }
 
+    /**
+     * The form for a new note or table, in the container itself or in a linked space.
+     */
+    protected function newNote(string $format, ?string $folder, ?string $space): void
+    {
+        if ($this->mayWrite($space)) {
+            $this->noteForm = new NoteForm($format, folder: $folder);
+            $this->noteSpace = $space;
+        }
+    }
+
+    /**
+     * The form saved this note (a tab may select it).
+     *
+     * @param  array<string, mixed>  $note
+     */
+    protected function noteSaved(array $note, ?string $space): void {}
+
     /** What the status line says after the form saved this note. */
     protected function savedMessage(string $title): string
     {
@@ -146,8 +164,10 @@ abstract class ViewerListTab extends ListTab
         if ($this->noteForm instanceof NoteForm) {
             $this->activity();
             $result = $this->noteForm->handle($event);
-            if ($result === NoteForm::CANCEL || ($result === NoteForm::SUBMIT && $this->saveNote($this->noteForm))) {
+            if ($result === NoteForm::CANCEL) {
                 $this->noteForm = null;
+            } elseif ($result === NoteForm::SUBMIT) {
+                $this->saveNote($this->noteForm);
             }
 
             return;
@@ -208,27 +228,40 @@ abstract class ViewerListTab extends ListTab
         );
     }
 
-    private function saveNote(NoteForm $form): bool
+    /**
+     * The form stays open, with what was typed, when saving fails.
+     */
+    private function saveNote(NoteForm $form): void
     {
-        $fields = ['title' => trim($form->title()), 'folder' => trim($form->folder()), 'summary' => trim($form->summary()), 'body' => $form->body()];
+        $space = $this->noteSpace;
+        $new = $form->note === null;
+        $fields = [
+            'title' => trim($form->title()),
+            'folder' => trim($form->folder()),
+            'summary' => trim($form->summary()),
+            ...($form->format === Note::TABLE ? ['columns' => $form->columns()] : ['body' => $form->body()]),
+            ...($space === null ? [] : ['space' => $space]),
+        ];
         try {
-            $this->viewer->backend->call('notes.update', [
-                'id' => $form->note['id'] ?? '',
-                ...($this->noteSpace === null ? [] : ['space' => $this->noteSpace]),
-                ...$fields,
-                'expected_updated_at' => $form->note['updated_at'] ?? null,
-            ]);
+            $note = $this->viewer->backend->call($new ? 'notes.create' : 'notes.update', $new
+                ? [...$fields, 'format' => $form->format]
+                : [...$fields, 'id' => $form->note['id'], 'expected_updated_at' => $form->note['updated_at']])['note'];
         } catch (ServiceError|RuntimeException $problem) {
             $this->viewer->message->set($problem instanceof ServiceError && $problem->errorCode === 'conflict'
                 ? 'This note was changed elsewhere (an AI?) after you opened it. Copy what you need, press Esc and edit it again.'
                 : $problem->getMessage(), true);
 
-            return false;
+            return;
         }
-        $this->viewer->message->set($this->savedMessage($fields['title']));
+        $this->noteForm = null;
+        $this->viewer->message->set($this->savedMessage((string) $note['title']));
         $this->viewer->reload();
-
-        return true;
+        $this->viewer->tick();
+        $this->noteSaved($note, $space);
+        // A new table is empty: go straight to its editor to fill it.
+        if ($new && isset($note['table'])) {
+            $this->editTable(new NoteTable($this->viewer, $note, $space));
+        }
     }
 
     private function scroll(object $event): bool
@@ -244,7 +277,7 @@ abstract class ViewerListTab extends ListTab
         return true;
     }
 
-    private function preview(): ScrollablePreview
+    protected function preview(): ScrollablePreview
     {
         return $this->scrolled ??= new ScrollablePreview;
     }

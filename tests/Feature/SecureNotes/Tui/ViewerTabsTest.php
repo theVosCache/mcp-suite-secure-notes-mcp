@@ -27,7 +27,7 @@ use TheVosCache\McpSuite\Tui\Testing\Render;
 const OVERVIEW = 0;
 const SPACES = 2;
 const REVIEW = 3;
-const INFO = 4;
+const INFO = 5;
 
 beforeEach(function (): void {
     LocalTime::use('UTC');
@@ -90,7 +90,7 @@ it('titles the viewer "Project X" or "Space X", with the code at the right and h
     [$project, $data] = openTab($this, OVERVIEW);
     $first = explode("\n", Render::text($project->build(), 120, 34))[0];
     expect($first)->toStartWith('╭Project Acme─')->toContain("AI {$data->unlocker->code} · 0");
-    for ($tab = 0; $tab < 5; $tab++) {
+    for ($tab = 0; $tab < 7; $tab++) {
         expect($project->activeTab()->hint())->not->toContain('Tab next tab')->not->toContain('Esc lock');
         Keys::press($project, KeyCode::Tab);
     }

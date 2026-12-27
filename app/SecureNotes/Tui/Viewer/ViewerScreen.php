@@ -23,8 +23,8 @@ final class ViewerScreen
         return new TabbedViewer(
             $data->title(...),
             fn (): array => $data->isProject()
-                ? [new OverviewTab($data), new NotesTab($data), new SpacesTab($data, $suspend), new ReviewTab($data), new InfoTab($data)]
-                : [new OverviewTab($data), new NotesTab($data)],
+                ? [new OverviewTab($data), new NotesTab($data), new SpacesTab($data, $suspend), new ReviewTab($data), new IndexTab($data), new InfoTab($data), new SettingsTab($data, $suspend)]
+                : [new OverviewTab($data), new NotesTab($data), new IndexTab($data)],
             $data->message,
             $timing,
             new LockScreen(new ContainerLock($data, $idleLockSeconds), $data->message, $suspend, (int) config('securenotes.unlock_pause_ms') / 1000),

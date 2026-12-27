@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\SecureNotes\Mcp\Tools;
 
 use App\SecureNotes\Mcp\McpSession;
+use App\SecureNotes\Support\AiJson;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use RuntimeException;
@@ -27,7 +28,7 @@ trait CallsService
                 return Response::error($session->takeRestartNotice() ?? $this->noTarget($session));
             }
 
-            return Response::text((string) json_encode($session->call($method, $params), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            return Response::text(AiJson::encode($session->call($method, $params)));
         } catch (ServiceError $error) {
             return Response::error($error->getMessage());
         } catch (RuntimeException $exception) {

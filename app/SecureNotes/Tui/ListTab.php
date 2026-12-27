@@ -152,8 +152,12 @@ abstract class ListTab implements Tab
             $result = $this->form->handle($event);
             if ($result === Form::CANCEL) {
                 $this->form = null;
-            } elseif ($result === Form::SUBMIT && $this->onSubmit instanceof Closure && ($this->onSubmit)($this->form)) {
-                $this->form = null;
+            } elseif ($result === Form::SUBMIT && $this->onSubmit instanceof Closure) {
+                $form = $this->form;
+                // The action may have opened another form.
+                if (($this->onSubmit)($form) && $this->form === $form) {
+                    $this->form = null;
+                }
             }
 
             return;
