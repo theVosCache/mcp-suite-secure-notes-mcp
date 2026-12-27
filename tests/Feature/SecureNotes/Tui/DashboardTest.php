@@ -230,6 +230,45 @@ it('asks before it denies a request, and denies the one it asked about', functio
     expect($data->access['requests'])->toBe([]);
 });
 
+it('switches and removes the link that is named, out of many', function (): void {
+    $this->cli->call('container.create', ['name' => 'Acme', 'kind' => 'project', 'protection' => 'none']);
+    foreach (range(1, 12) as $number) {
+        $this->cli->call('container.create', ['name' => (string) $number, 'kind' => 'space', 'protection' => 'none']);
+        $this->cli->call('container.link', ['project' => 'acme', 'space' => (string) $number]);
+    }
+    [$viewer, $data] = dashboard($this);
+    $linked = fn (): array => array_column(collect($data->projects())->first()['linked'], 'mode', 'space');
+    $send = function (string $key, string $slug) use ($viewer): void {
+        Keys::type($viewer, $key);
+        expect(Render::text($viewer->build(), 80, 24))->toContain('a link of Acme (acme)')->toContain('12 (');
+        Keys::type($viewer, $slug);
+        $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+        $viewer->tick();
+    };
+    Keys::press($viewer, KeyCode::Tab);
+
+    $send('w', '7');
+    expect(array_keys($linked(), 'write', true))->toBe([7]);
+    $send('w', '7');
+    expect(array_keys($linked(), 'write', true))->toBe([]);
+    $send('u', '11');
+    expect($linked())->toHaveCount(11)->not->toHaveKey('11');
+    $send('u', '99');
+    expect($linked())->toHaveCount(11)->and($viewer->activeTab()->isEditing())->toBeTrue('an unknown slug keeps the form');
+});
+
+it('locks an open dashboard also while its keyring is damaged', function (): void {
+    (new KeyringEditor($this->cli))->create('keyring password');
+    [$viewer, $data] = dashboard($this);
+    openScreen($viewer);
+    file_put_contents(app(ContainerPaths::class)->keyring(), '{ broken');
+    $data->reload();
+    $viewer->tick();
+    expect($viewer->showsLockScreen())->toBeFalse();
+    Keys::press($viewer, KeyCode::Esc);
+    expect($viewer->showsLockScreen())->toBeTrue();
+});
+
 it('stays locked when keyring.json gets damaged, and opens again when it is back', function (): void {
     (new KeyringEditor($this->cli))->create('keyring password');
     $path = app(ContainerPaths::class)->keyring();
