@@ -16,6 +16,9 @@ abstract class ScreenData
     /** Raised every time something was loaded again. */
     public int $version = 0;
 
+    /** Why the last load failed; null after one that went well. */
+    public ?string $problem = null;
+
     protected bool $dirty = true;
 
     public function __construct(public readonly Backend $backend, public readonly StatusMessage $message = new StatusMessage) {}
@@ -47,8 +50,10 @@ abstract class ScreenData
         $this->dirty = false;
         try {
             $this->load();
+            $this->problem = null;
         } catch (Throwable $exception) {
             $this->dirty = true;
+            $this->problem = $exception->getMessage();
             $this->message->set('The service does not answer: '.$exception->getMessage(), true);
         }
         $this->version++;
