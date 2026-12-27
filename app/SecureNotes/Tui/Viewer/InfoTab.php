@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Viewer;
 
-use App\SecureNotes\Tui\Format;
+use App\SecureNotes\Tui\ShownText;
 use Closure;
 use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\Event\CodedKeyEvent;
@@ -63,9 +63,14 @@ final class InfoTab extends ViewerListTab
     protected function items(): array
     {
         return array_values(array_map(
-            fn (array $field): string => Format::column((string) $field['label'], 25).(InfoView::isEmpty($field) ? '·' : '✓'),
+            fn (array $field): string => (InfoView::isEmpty($field) ? '· ' : '✓ ').$field['label'],
             $this->viewer->info['fields'] ?? [],
         ));
+    }
+
+    protected function itemKeys(): array
+    {
+        return array_values(array_map(fn (array $field): string => "key:{$field['key']}", $this->viewer->info['fields'] ?? []));
     }
 
     protected function detail(): string
@@ -164,12 +169,26 @@ final class InfoTab extends ViewerListTab
     }
 
     /**
-     * @param  array<string, mixed>  $field
+     * Saves a field, but not over a change made since the user opened it.
+     *
+     * @param  array<string, mixed>  $field  as it was when the user opened it
      * @param  string|list<string>|null  $value  null empties the field
      */
     private function save(array $field, string|array|null $value): bool
     {
+        $filled = fn (mixed $value): mixed => in_array($value, ['', []], true) ? null : $value;
+        if ($filled($value) === $filled($field['value'] ?? null)) {
+            $this->viewer->message->set("'{$field['label']}' stays as it is.");
+
+            return true;
+        }
         try {
+            $values = array_column($this->viewer->backend->call('project_info.get')['fields'] ?? [], 'value', 'key');
+            if ($filled($values[$field['key']] ?? null) !== $filled($field['value'] ?? null)) {
+                $this->viewer->message->set("'{$field['label']}' was changed elsewhere after you opened it. Copy what you need, press Esc and edit it again.", true);
+
+                return false;
+            }
             $this->viewer->saveInfo([$field['key'] => $value]);
         } catch (ServiceError|RuntimeException $problem) {
             $this->viewer->message->set($problem->getMessage(), true);
@@ -224,7 +243,7 @@ final class InfoTab extends ViewerListTab
                 .($total > $height ? ' · '.min($total, $scroll + $height)."/{$total}" : ''),
             $request['id'],
             md5($text),
-            fn (int $width): array => array_map(Line::fromString(...), $this->wrap($text, max(10, $width))),
+            fn (int $width): array => array_map(Line::fromString(...), ShownText::wrap($text, max(10, $width))),
         );
     }
 
@@ -280,62 +299,6 @@ final class InfoTab extends ViewerListTab
         };
 
         return $text === '' ? '(empty)' : $text;
-    }
-
-    /**
-     * Wraps text to the pane by display width, on grapheme boundaries (never inside a character, also in a long word
-     * or text without spaces), so the text the user approves is shown as it is.
-     *
-     * @return list<string>
-     */
-    private function wrap(string $text, int $width): array
-    {
-        $lines = [];
-        foreach (explode("\n", $text) as $line) {
-            array_push($lines, ...$this->wrapLine($line, $width));
-        }
-
-        return $lines;
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function wrapLine(string $line, int $width): array
-    {
-        if ($line === '') {
-            return [''];
-        }
-        $lines = [];
-        $current = '';
-        foreach (preg_split('/(\s+)/u', $line, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) ?: [] as $word) {
-            if (mb_strwidth($current.$word) <= $width) {
-                $current .= $word;
-
-                continue;
-            }
-            if (trim($current) !== '') {
-                $lines[] = rtrim($current);
-            }
-            $current = '';
-            if (trim($word) === '') {
-                continue;
-            }
-            // A word wider than the pane is cut between graphemes.
-            preg_match_all('/\X/u', $word, $graphemes);
-            foreach ($graphemes[0] as $grapheme) {
-                if ($current !== '' && mb_strwidth($current.$grapheme) > $width) {
-                    $lines[] = $current;
-                    $current = '';
-                }
-                $current .= $grapheme;
-            }
-        }
-        if ($current !== '' || $lines === []) {
-            $lines[] = rtrim($current);
-        }
-
-        return $lines;
     }
 
     /**

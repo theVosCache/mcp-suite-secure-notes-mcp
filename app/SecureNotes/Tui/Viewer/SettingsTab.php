@@ -66,6 +66,11 @@ final class SettingsTab extends ViewerListTab
         return array_map(fn (array $row): string => Format::column($row['label'], 28).$row['value'], $this->settings());
     }
 
+    protected function itemKeys(): array
+    {
+        return array_map(fn (array $row): string => "{$row['setting']}:{$row['space']}", $this->settings());
+    }
+
     protected function detail(): string
     {
         return $this->current()['help'] ?? '';

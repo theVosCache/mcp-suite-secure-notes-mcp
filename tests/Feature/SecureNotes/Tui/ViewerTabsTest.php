@@ -6,6 +6,7 @@ use App\SecureNotes\Client\KeyringEditor;
 use App\SecureNotes\Client\OwnRecords;
 use App\SecureNotes\Crypto\CryptoService;
 use App\SecureNotes\Server\ServiceState;
+use App\SecureNotes\Tui\Viewer\ReviewTab;
 use App\SecureNotes\Tui\Viewer\TableEditor;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
@@ -113,7 +114,7 @@ it('shows a project on the Overview: the summary, who reaches it, what AIs did, 
     expect($text)->toContain('Project Acme (acme)')->toContain('Protection: keyring')->toContain('Notes: 1')->toContain('Review: 1 waiting')
         ->toContain('Template: Customer')->toContain('Docs (read)')
         ->toContain('AI access')->toContain('▸ claude-code (says so itself)')
-        ->toContain('AI activity in this session')->toMatch('/\d\d:\d\d:\d\d  ok      claude-code  notes_create/')->toMatch('/failed  claude-code  notes_get \(invalid\)/')
+        ->toContain('AI activity in this session')->toMatch('/\d\d:\d\d:\d\d  ok      notes_create  claude-code/')->toMatch('/failed  notes_get \(invalid\)  claude-code/')
         ->toContain('Company')->toContain('Mattech')->toContain('• ~/one')->toContain('(empty)');
 });
 
@@ -156,7 +157,7 @@ it('names an access token and its calls on the Overview', function (): void {
     $data->reload();
     $viewer->tick();
 
-    expect(flat($viewer))->toContain('Access token: codex (says so itself), until ')->toContain('ok access token notes_index');
+    expect(flat($viewer))->toContain('Access token: codex (says so itself), until ')->toContain('ok notes_index access token');
 });
 
 it('keeps the code, h, c and d on the Overview', function (): void {
@@ -175,7 +176,7 @@ it('keeps the code, h, c and d on the Overview', function (): void {
 
 it('lists the linked spaces with their mode and how they open, and explains itself when there are none', function (): void {
     [$viewer] = openTab($this, SPACES);
-    expect(flat($viewer))->toContain('Linked spaces')->toContain('Docs read no password')->toContain('Team write opened with the keyring')
+    expect(flat($viewer))->toContain('Linked spaces')->toContain('read Docs no password')->toContain('write Team opened with the keyring')
         ->toContain('Space Docs')->toContain('may only read it')->toContain('Notes: 1');
 
     $this->cli->call('container.create', ['name' => 'Alone', 'kind' => 'project', 'protection' => 'none']);
@@ -351,7 +352,7 @@ it('fills in and empties every kind of project info field', function (): void {
     Keys::type($viewer, 'Mattech');
     Keys::press($viewer, KeyCode::Enter);
     $viewer->tick();
-    expect($value('company'))->toBe('Mattech')->and($data->message->text())->toBe("Saved 'Company'.")->and(flat($viewer))->toContain('Company ✓');
+    expect($value('company'))->toBe('Mattech')->and($data->message->text())->toBe("Saved 'Company'.")->and(flat($viewer))->toContain('✓ Company');
 
     Keys::press($viewer, KeyCode::Down);
     Keys::type($viewer, 'e');
@@ -469,7 +470,7 @@ it('picks up an AI\'s change while the table editor is open', function (): void 
     $viewer->tick();
     Keys::type($viewer, 'e');
     $ai->call('notes.rows.add', ['id' => $note['id'], 'rows' => [['Name' => 'CRM']]]);
-    $editor = (fn (): ?TableEditor => $this->tableEditor)->bindTo($viewer->activeTab(), get_parent_class($viewer->activeTab()))();
+    $editor = (fn (): ?TableEditor => $this->tableEditor)->bindTo($viewer->activeTab()->tab, get_parent_class($viewer->activeTab()->tab))();
     (new ReflectionProperty(TableEditor::class, 'checkedAt'))->setValue($editor, 0.0);
     $viewer->tick();
 
@@ -490,4 +491,229 @@ it('keeps the full-screen view of an AI\'s request on the Project info tab', fun
     Keys::type($viewer, 'r');
     $viewer->tick();
     expect($data->infoRequests)->toBe([])->and(collect($data->info['fields'])->firstWhere('key', 'company')['value'] ?? '')->toBe('');
+});
+
+/** As if what is on the Review tab has been there for a while. */
+function looked(TabbedViewer $viewer): void
+{
+    (new ReflectionProperty(ReviewTab::class, 'changedAt'))->setValue($viewer->activeTab()->tab, 0.0);
+}
+
+it('keeps the selected note in Review when an AI adds one above it', function (): void {
+    [$viewer, $data] = openTab($this, REVIEW);
+    $ai = aiOf($this, $data);
+    $seen = $ai->call('notes.create', ['title' => 'M seen', 'summary' => 'x', 'body' => 'seen text'])['note'];
+    $viewer->tick();
+    $other = $ai->call('notes.create', ['title' => 'A unseen', 'summary' => 'x', 'body' => 'other text'])['note'];
+    $viewer->tick();
+    expect($data->review[0]['id'])->toBe($other['id'])->and(flat($viewer))->toContain('seen text')->not->toContain('other text');
+
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+    expect(array_column($data->review, 'id'))->toBe([$other['id']])->and($data->notes())->toHaveCount(2)->and($seen['id'])->not->toBe($other['id']);
+});
+
+it('does not approve or revert a version that was not on screen', function (string $key): void {
+    [$viewer, $data] = openTab($this, REVIEW);
+    $ai = aiOf($this, $data);
+    $note = $ai->call('notes.create', ['title' => 'Keep', 'summary' => 'x', 'body' => 'first'])['note'];
+    $viewer->tick();
+    $confirm = function () use ($viewer, $key): void {
+        Keys::type($viewer, $key);
+        if ($key === 'r') {
+            Keys::press($viewer, KeyCode::Right);
+            Keys::press($viewer, KeyCode::Enter);
+        }
+    };
+
+    // Changed after this screen loaded it: the service refuses.
+    $ai->call('notes.update', ['id' => $note['id'], 'body' => 'second']);
+    $confirm();
+    expect($data->message->text())->toContain('was changed after it was shown');
+    $viewer->tick();
+    expect(array_column($data->review, 'id'))->toBe([$note['id']])->and(flat($viewer))->toContain('second');
+
+    // Only just on screen: the key is not taken yet.
+    Keys::type($viewer, $key);
+    expect($data->message->text())->toContain('This just changed: look at it first')->and($viewer->activeTab()->isEditing())->toBeFalse();
+    looked($viewer);
+    $confirm();
+    $viewer->tick();
+    expect($data->review)->toBe([]);
+})->with(['a', 'r']);
+
+it('does not delete a note that an AI asks to delete just before the user approves its change', function (): void {
+    $this->cli->call('container.create', ['name' => 'Plain', 'kind' => 'project', 'protection' => 'none']);
+    $note = $this->cli->call('notes.create', ['kind' => 'project', 'slug' => 'plain', 'title' => 'Keep', 'summary' => 'x', 'body' => 'mine'])['note'];
+    [$viewer, $data] = openTab($this, REVIEW, 'project', 'plain');
+    $ai = aiOf($this, $data);
+    $ai->call('notes.update', ['id' => $note['id'], 'body' => 'changed']);
+    $viewer->tick();
+    $ai->call('notes.delete', ['id' => $note['id']]);
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+
+    expect($data->notes())->toHaveCount(1)->and(flat($viewer))->toContain('Deletion requested');
+});
+
+it('goes on to the next note at once after the user decided', function (): void {
+    [$viewer, $data] = openTab($this, REVIEW);
+    $ai = aiOf($this, $data);
+    foreach (['One', 'Two', 'Three'] as $title) {
+        $ai->call('notes.create', ['title' => $title, 'summary' => 'x', 'body' => $title.' text']);
+    }
+    $viewer->tick();
+    foreach (range(1, 3) as $time) {
+        Keys::type($viewer, 'a');
+        $viewer->tick();
+    }
+    expect($data->review)->toBe([]);
+});
+
+it('draws no control characters from what an AI wrote, on any tab', function (): void {
+    $evil = "x\e]0;PWNED\x07y\u{9B}31m\u{202E}z";
+    [$viewer, $data] = openTab($this, OVERVIEW);
+    $ai = aiOf($this, $data, "bad\e[2Jname");
+    $ai->call('notes.create', ['title' => "Title {$evil}", 'summary' => $evil, 'body' => $evil]);
+    $ai->call('notes.create', ['format' => 'table', 'title' => 'Table', 'summary' => 'x', 'columns' => ['Name'], 'rows' => [['Name' => $evil]]]);
+    $values = ['company' => $evil, 'about' => $evil, 'contacts' => [['Name' => $evil, 'id' => '1']]];
+    $preview = $ai->call('project_info.update', ['values' => $values]);
+    $ai->call('project_info.update', ['values' => $values, 'confirmation' => $preview['confirmation']]);
+    $viewer->tick();
+    $check = function () use ($viewer): string {
+        $text = Render::text($viewer->build(), 140, 40);
+        expect(preg_match('/[\x00-\x09\x0B-\x1F\x7F\x{80}-\x{9F}\x{202E}]/u', $text))->toBe(0);
+
+        return $text;
+    };
+    expect($check())->toContain('bad');
+    foreach (range(1, 6) as $tab) {
+        Keys::press($viewer, KeyCode::Tab);
+        $check();
+        foreach (range(1, 2) as $row) {
+            Keys::press($viewer, KeyCode::Down);
+            $check();
+        }
+    }
+    Keys::press($viewer, KeyCode::BackTab);
+    Keys::type($viewer, 'v');
+    expect($check())->toContain('Would become:')->toContain('PWNED');
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Home);
+    expect($check())->toContain('PWNED');
+
+    // The status line names the note.
+    Keys::press($viewer, KeyCode::BackTab, 2);
+    foreach (range(1, 2) as $note) {
+        Keys::type($viewer, 'a');
+        $said[] = $check();
+        $viewer->tick();
+    }
+    expect(implode($said))->toContain("Approved 'Title x");
+});
+
+it('shows every AI session on the Overview of a small terminal, also with many spaces', function (): void {
+    foreach (range(1, 6) as $number) {
+        $this->cli->call('container.create', ['name' => "A space with quite a long name {$number}", 'kind' => 'space', 'protection' => 'none']);
+        $this->cli->call('container.link', ['project' => 'acme', 'space' => "a-space-with-quite-a-long-name-{$number}"]);
+    }
+    [$viewer, $data] = openTab($this, OVERVIEW);
+    foreach (range(1, 3) as $number) {
+        aiOf($this, $data);
+    }
+    $viewer->tick();
+    $text = Render::text($viewer->build(), 80, 24);
+    expect(substr_count($text, 'claude-code '))->toBeGreaterThanOrEqual(3)->and($text)->toContain('▸ claude-code')->toContain('AI access')->toContain('AI activity');
+
+    // More than fit: the selected one stays in sight.
+    foreach (range(1, 12) as $number) {
+        aiOf($this, $data);
+    }
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Down, 14);
+    expect(Render::text($viewer->build(), 80, 24))->toContain('▸ claude-code')->toContain('(self-named): 15');
+});
+
+it('keeps refusing a table\'s title and summary after an AI changed them', function (): void {
+    [$viewer, $data] = openTab($this, REVIEW);
+    $ai = aiOf($this, $data);
+    $note = $ai->call('notes.create', ['format' => 'table', 'title' => 'Systems', 'summary' => 'old', 'columns' => ['Name'], 'rows' => [['Name' => 'ERP']]])['note'];
+    $viewer->tick();
+    Keys::type($viewer, 'e');
+    Keys::type($viewer, 'e');
+    $ai->call('notes.update', ['id' => $note['id'], 'summary' => 'from the AI']);
+    foreach (range(1, 2) as $time) {
+        ctrlS($viewer);
+        expect($data->message->text())->toContain('after you opened this form');
+    }
+    expect($ai->call('notes.get', ['id' => $note['id']])['note']['summary'])->toBe('from the AI');
+});
+
+it('keeps the table cursor on its row and names the row it deletes', function (): void {
+    [$viewer, $data] = openTab($this, REVIEW);
+    $ai = aiOf($this, $data);
+    $note = $ai->call('notes.create', ['format' => 'table', 'title' => 'Systems', 'summary' => 'x', 'columns' => ['Name'], 'rows' => [['Name' => 'one'], ['Name' => 'two'], ['Name' => 'three'], ['Name' => 'four']]])['note'];
+    $viewer->tick();
+    Keys::type($viewer, 'e');
+    Keys::press($viewer, KeyCode::Down, 2);
+    $ai->call('notes.rows.delete', ['id' => $note['id'], 'row_ids' => [$ai->call('notes.get', ['id' => $note['id']])['note']['table']['rows'][0]['id']]]);
+    $editor = (fn (): ?TableEditor => $this->tableEditor)->bindTo($viewer->activeTab()->tab, get_parent_class($viewer->activeTab()->tab))();
+    (new ReflectionProperty(TableEditor::class, 'checkedAt'))->setValue($editor, 0.0);
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Delete);
+
+    expect($editor->cursor())->toBe([1, 0])->and(flat($viewer))->toContain('Delete row 2 (three)?');
+});
+
+it('closes the table editor when its field is gone, and says so', function (): void {
+    [$viewer, $data] = openTab($this, INFO);
+    Keys::press($viewer, KeyCode::Down, 3);
+    Keys::type($viewer, 'e');
+    expect($viewer->activeTab()->isEditing())->toBeTrue();
+    $template = collect($this->dashboard->call('template.list')['templates'])->firstWhere('slug', 'customer');
+    $template['fields'] = array_values(array_filter($template['fields'], fn (array $field): bool => $field['key'] !== 'contacts'));
+    $this->dashboard->call('template.save', ['template' => $template]);
+    $data->saveInfo(['company' => 'Mattech']);
+    $editor = (fn (): ?TableEditor => $this->tableEditor)->bindTo($viewer->activeTab()->tab, get_parent_class($viewer->activeTab()->tab))();
+    (new ReflectionProperty(TableEditor::class, 'checkedAt'))->setValue($editor, 0.0);
+    $viewer->tick();
+
+    expect($viewer->activeTab()->isEditing())->toBeFalse()->and($data->message->text())->toContain('The table was closed: The project no longer has this field.');
+});
+
+it('says why a space\'s notes close, and that what was typed is not saved', function (Closure $close, string $why): void {
+    [$viewer, $data] = openTab($this, SPACES);
+    Keys::press($viewer, KeyCode::Down);
+    Keys::press($viewer, KeyCode::Enter);
+    Keys::type($viewer, 'n');
+    Keys::type($viewer, 'Half a title');
+    expect($viewer->activeTab()->isEditing())->toBeTrue();
+    $close($this);
+    $viewer->tick();
+
+    expect($viewer->activeTab()->isEditing())->toBeFalse()
+        ->and($data->message->text())->toContain($why)->toContain('What you were typing was not saved.');
+})->with([
+    'unlinked' => [fn (object $test) => $test->cli->call('container.unlink', ['project' => 'acme', 'space' => 'team']), 'no longer linked'],
+    'locked' => [fn (object $test) => $test->cli->call('lock', ['kind' => 'space', 'slug' => 'team']), 'was locked'],
+]);
+
+it('saves an info field not over a change made meanwhile, and takes an unchanged one as it is', function (): void {
+    [$viewer, $data] = openTab($this, INFO);
+    $data->saveInfo(['about' => 'first', 'company' => 'Mattech']);
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Enter);
+    Keys::press($viewer, KeyCode::Enter);
+    expect($viewer->activeTab()->isEditing())->toBeFalse()->and($data->message->text())->toBe("'Company' stays as it is.");
+
+    Keys::press($viewer, KeyCode::Down);
+    Keys::type($viewer, 'e');
+    Keys::type($viewer, ' mine');
+    $data->saveInfo(['about' => 'from elsewhere']);
+    foreach (range(1, 2) as $time) {
+        ctrlS($viewer);
+        expect($data->message->text())->toContain('was changed elsewhere after you opened it')->and($viewer->activeTab()->isEditing())->toBeTrue();
+    }
+    expect(collect($data->info['fields'])->firstWhere('key', 'about')['value'])->toBe('from elsewhere');
 });

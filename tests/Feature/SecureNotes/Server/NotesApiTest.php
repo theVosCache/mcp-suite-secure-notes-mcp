@@ -62,7 +62,7 @@ it('lets an AI write through a project, unreviewed until the user approves it in
     $review = $this->viewer->call('review.list')['notes'];
     expect($review)->toHaveCount(1)->and($review[0]['id'])->toBe($note['id']);
 
-    $this->viewer->call('review.approve', ['id' => $note['id']]);
+    $this->viewer->call('review.approve', ['id' => $note['id'], 'version' => $this->viewer->call('review.list')['notes'][0]['version']]);
     expect($this->viewer->call('review.list')['notes'])->toBe([])
         ->and($this->ai->call('notes.index')['project']['notes'][0])->not->toHaveKey('unreviewed');
 });
@@ -70,13 +70,13 @@ it('lets an AI write through a project, unreviewed until the user approves it in
 it('only asks for the deletion of a reviewed note when an AI deletes it', function (): void {
     $this->ai->call('session.use', ['code' => $this->unlocker->code]);
     $note = aiCreates($this);
-    $this->viewer->call('review.approve', ['id' => $note['id']]);
+    $this->viewer->call('review.approve', ['id' => $note['id'], 'version' => $this->viewer->call('review.list')['notes'][0]['version']]);
 
     $answer = $this->ai->call('notes.delete', ['id' => $note['id']]);
     expect($answer['deleted'])->toBeFalse()
         ->and($this->ai->call('notes.get', ['id' => $note['id']])['note']['title'])->toBe('Deploy steps');
 
-    $this->viewer->call('review.approve', ['id' => $note['id']]);
+    $this->viewer->call('review.approve', ['id' => $note['id'], 'version' => $this->viewer->call('review.list')['notes'][0]['version']]);
     expect(fn () => $this->ai->call('notes.get', ['id' => $note['id']]))->toThrow(ServiceError::class, 'not found');
 });
 

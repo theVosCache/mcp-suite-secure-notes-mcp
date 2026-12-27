@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\SecureNotes\Tui\Viewer;
 
 use App\SecureNotes\Data\Note;
+use App\SecureNotes\Data\Table;
 use Closure;
 use InvalidArgumentException;
 use PhpTui\Term\Event\CharKeyEvent;
@@ -60,6 +61,9 @@ final class TableEditor
 
     private float $checkedAt = 0.0;
 
+    /** Why the table can no longer be edited; null while it can. */
+    private ?string $gone = null;
+
     public function __construct(
         private readonly TableSource $source,
         private readonly StatusMessage $status,
@@ -109,7 +113,7 @@ final class TableEditor
             self::MODE_CELL => Theme::overlay($main, 'Edit '.$table->columns[$this->column].' (row '.($this->row + 1).')', $this->input->render(true)),
             self::MODE_ADD_COLUMN => Theme::overlay($main, 'New column', "Name of the new column (added at the end):\n".$this->input->render(true)),
             self::MODE_RENAME_COLUMN => Theme::overlay($main, "Rename column '{$table->columns[$this->column]}'", "New name:\n".$this->input->render(true)),
-            self::MODE_DELETE_ROW => Theme::overlay($main, 'Delete row', 'Delete row '.($this->row + 1)."? This cannot be undone.\n\n".Theme::confirmButtons($this->confirmation, 'Delete')),
+            self::MODE_DELETE_ROW => Theme::overlay($main, 'Delete row', 'Delete row '.($this->row + 1).' ('.$this->rowText($table->rows[$this->row]['cells']).")? This cannot be undone.\n\n".Theme::confirmButtons($this->confirmation, 'Delete')),
             self::MODE_DELETE_COLUMN => Theme::overlay($main, 'Remove column', "Remove column '{$table->columns[$this->column]}' and all its cells? This cannot be undone.\n\n".Theme::confirmButtons($this->confirmation, 'Remove')),
             default => $main,
         };
@@ -142,13 +146,28 @@ final class TableEditor
         }
 
         $this->checkedAt = microtime(true);
-        if (! $this->source->refresh()) {
-            return TickResult::Idle;
+        $before = $this->source->table();
+        try {
+            if (! $this->source->refresh()) {
+                return TickResult::Idle;
+            }
+        } catch (Throwable $problem) {
+            $this->gone = $problem->getMessage();
+
+            return TickResult::Redraw;
         }
 
-        $this->keepCursorInside();
+        $this->keepCursor($before);
 
         return TickResult::Redraw;
+    }
+
+    /**
+     * Why the table went away while it was open (its note deleted, its field gone); the tab closes the editor then.
+     */
+    public function gone(): ?string
+    {
+        return $this->gone;
     }
 
     /**
@@ -265,7 +284,7 @@ final class TableEditor
             $this->mode = self::MODE_BROWSE;
         } elseif ($result === NoteForm::SUBMIT && $this->source instanceof NoteTable) {
             $source = $this->source;
-            if ($this->save(fn () => $source->changeMeta($form->title(), $form->folder(), $form->summary()), keepMode: true)) {
+            if ($this->save(fn () => $source->changeMeta($form->title(), $form->folder(), $form->summary(), (string) ($form->note['updated_at'] ?? '')), keepMode: true)) {
                 $this->form = null;
                 $this->mode = self::MODE_BROWSE;
             }
@@ -327,14 +346,19 @@ final class TableEditor
      */
     private function save(Closure $change, bool $keepMode = false): bool
     {
+        $before = $this->source->table();
         try {
             $change();
-            $this->keepCursorInside();
+            $this->keepCursor($before);
 
             return true;
         } catch (ServiceError $error) {
-            $this->keepCursorInside();
-            $this->status->set($error->errorCode === 'conflict' ? 'This table was changed elsewhere (an AI?) and has been read again. Make your change once more.' : $error->getMessage(), true);
+            $this->keepCursor($before);
+            $this->status->set(match (true) {
+                $error->errorCode !== 'conflict' => $error->getMessage(),
+                $keepMode => 'This table was changed elsewhere (an AI?) after you opened this form. Copy what you need, press Esc and edit it again.',
+                default => 'This table was changed elsewhere (an AI?) and has been read again. Make your change once more.',
+            }, true);
         } catch (InvalidArgumentException $exception) {
             $this->status->set($exception->getMessage(), true);
         } catch (Throwable $exception) {
@@ -348,10 +372,32 @@ final class TableEditor
         return false;
     }
 
-    private function keepCursorInside(): void
+    /**
+     * Keeps the cursor on its row and column after the table changed, wherever they are now; when they are gone, on
+     * what took their place.
+     */
+    private function keepCursor(Table $before): void
     {
         $table = $this->source->table();
+        $row = $before->rows[$this->row] ?? null;
+        $column = array_search($before->columns[$this->column] ?? null, $table->columns, true);
+        if ($row !== null) {
+            $now = $this->source->findRow($row);
+            $this->row = $now ?? $this->row;
+        }
         $this->row = max(0, min($this->row, count($table->rows) - 1));
-        $this->column = max(0, min($this->column, count($table->columns) - 1));
+        $this->column = max(0, min($column === false ? $this->column : $column, count($table->columns) - 1));
+    }
+
+    /**
+     * What a row says, short, to know it by.
+     *
+     * @param  list<string>  $cells
+     */
+    private function rowText(array $cells): string
+    {
+        $text = implode(' · ', array_filter(array_map(trim(...), $cells), fn (string $cell): bool => $cell !== ''));
+
+        return $text === '' ? 'empty' : mb_strimwidth($text, 0, 60, '…');
     }
 }

@@ -7,6 +7,7 @@ namespace App\SecureNotes\Tui\Viewer;
 use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
 use App\SecureNotes\Data\EncryptionConfig;
 use App\SecureNotes\Data\KeyringConfig;
+use App\SecureNotes\Tui\Format;
 use App\SecureNotes\Tui\Lock\UnlocksWithRecords;
 use Closure;
 use PhpTui\Term\Event\CodedKeyEvent;
@@ -90,6 +91,10 @@ final class SpacesTab extends ViewerListTab implements TakesEscape
         $result = parent::tick();
         if ($this->open !== null && ($this->viewer->space($this->open)['locked'] ?? true)) {
             // Unlinked or locked meanwhile: back to the list.
+            $this->viewer->message->set(($this->viewer->space($this->open) === null
+                ? "The space '{$this->open}' is no longer linked to this project, so its notes were closed."
+                : "The space '{$this->open}' was locked, so its notes were closed.")
+                .($this->notes?->isEditing() ? ' What you were typing was not saved.' : ''), true);
             $this->close();
 
             return TickResult::Redraw;
@@ -128,10 +133,16 @@ final class SpacesTab extends ViewerListTab implements TakesEscape
     protected function items(): array
     {
         $spaces = $this->viewer->spaces();
-        $width = max([0, ...array_map(fn (array $space): int => mb_strwidth((string) $space['name']), $spaces)]);
+        $width = min(24, max([0, ...array_map(fn (array $space): int => mb_strwidth((string) $space['name']), $spaces)]));
 
-        return array_map(fn (array $space): string => $space['name'].str_repeat(' ', $width - mb_strwidth((string) $space['name']))
-            .'  '.str_pad((string) $space['mode'], 5).'  '.($space['locked'] ? '🔒 ' : '').$this->access($space), $spaces);
+        // The mode and the lock first: a long name may push the rest out of a narrow list.
+        return array_map(fn (array $space): string => str_pad((string) $space['mode'], 5).' '.($space['locked'] ? '🔒' : '  ').' '
+            .Format::column((string) $space['name'], $width).'  '.$this->access($space), $spaces);
+    }
+
+    protected function itemKeys(): array
+    {
+        return array_map(fn (array $space): string => "slug:{$space['slug']}", $this->viewer->spaces());
     }
 
     protected function detail(): string

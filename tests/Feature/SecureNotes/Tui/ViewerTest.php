@@ -5,7 +5,7 @@ declare(strict_types=1);
 use App\SecureNotes\Client\KeyringEditor;
 use App\SecureNotes\Client\OwnRecords;
 use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
-use App\SecureNotes\Tui\Viewer\InfoTab;
+use App\SecureNotes\Tui\ShownText;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
 use PhpTui\Term\Event\CharKeyEvent;
@@ -382,9 +382,7 @@ it('shows an AI\'s project info request in full before it is saved on a', functi
 });
 
 it('wraps a request\'s text on characters, never inside one, also without spaces', function (): void {
-    [, $data] = viewerOf($this, 'project', 'acme');
-    $tab = new InfoTab($data);
-    $wrap = fn (string $text, int $width): array => (fn (): array => $this->wrap($text, $width))->call($tab);
+    $wrap = fn (string $text, int $width): array => ShownText::wrap($text, $width);
     $cjk = str_repeat('東京都港区六本木一丁目', 6);
     $mixed = 'Café déjà vu: '.str_repeat('naïve—', 12).' 👩‍💻 done';
 

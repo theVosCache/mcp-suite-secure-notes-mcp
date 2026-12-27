@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\SecureNotes\Tui\Viewer;
 
 use App\SecureNotes\Data\NoteReview;
+use App\SecureNotes\Tui\ShownText;
 use Closure;
 use Illuminate\Support\Facades\Date;
 use PhpTui\Term\KeyCode;
@@ -14,6 +15,7 @@ use PhpTui\Tui\Text\Span;
 use TheVosCache\McpSuite\Common\Time\LocalTime;
 use TheVosCache\McpSuite\Tui\MarkdownRenderer;
 use TheVosCache\McpSuite\Tui\Theme;
+use TheVosCache\McpSuite\Tui\TickResult;
 
 /**
  * What AIs wrote through this project and its write-linked spaces, waiting for the user: a new note, a change, or a
@@ -23,6 +25,37 @@ use TheVosCache\McpSuite\Tui\Theme;
  */
 final class ReviewTab extends ViewerListTab
 {
+    /** How long what an AI just changed must be on screen before a key decides about it. */
+    private const float LOOK_SECONDS = 1.0;
+
+    /** The note on screen with its version. */
+    private ?string $shown = null;
+
+    private float $changedAt = 0.0;
+
+    /** Whether the user decided here: then the next note comes up by their own key. */
+    private bool $decided = false;
+
+    public function handle(object $event): void
+    {
+        parent::handle($event);
+        // Another note by the user's own key.
+        $this->shown = $this->onScreen();
+    }
+
+    public function tick(): TickResult
+    {
+        $result = parent::tick();
+        $now = $this->onScreen();
+        if ($now !== $this->shown) {
+            $this->changedAt = $this->shown === null || $this->decided ? 0.0 : microtime(true);
+            $this->shown = $now;
+            $this->decided = false;
+        }
+
+        return $result;
+    }
+
     public function title(): string
     {
         return 'Review'.($this->viewer->review === [] ? '' : ' ('.count($this->viewer->review).')');
@@ -53,6 +86,11 @@ final class ReviewTab extends ViewerListTab
         return array_map(fn (array $note): string => $this->where($note).' · '.$this->review($note)->label().' · '.$note['path'], $this->viewer->review);
     }
 
+    protected function itemKeys(): array
+    {
+        return array_map(fn (array $note): string => "{$note['space']}|{$note['id']}", $this->viewer->review);
+    }
+
     protected function detail(): string
     {
         return '';
@@ -62,7 +100,7 @@ final class ReviewTab extends ViewerListTab
     {
         $note = $this->note();
 
-        return $note === null ? '' : $note['id'].'|'.$this->review($note)->at;
+        return $note === null ? '' : $note['id'].'|'.$note['version'];
     }
 
     protected function detailLines(): Closure
@@ -91,27 +129,52 @@ final class ReviewTab extends ViewerListTab
             return;
         }
         $ref = ['id' => $note['id'], ...($note['space'] === null ? [] : ['space' => $note['space']])];
+        $shown = [...$ref, 'version' => $note['version']];
+        if (in_array($char, ['a', 'r', 'e', 'd'], true) && microtime(true) - $this->changedAt < self::LOOK_SECONDS) {
+            $this->viewer->message->set('This just changed: look at it first, then press the key again.', true);
+
+            return;
+        }
         $title = $this->titleOf($note);
         $status = $this->review($note)->status;
         match ($char) {
-            'a' => $this->data->act('review.approve', $ref, $status === NoteReview::DELETE ? "Deleted '{$title}'." : "Approved '{$title}'."),
+            'a' => $this->decide('review.approve', $shown, $status === NoteReview::DELETE ? "Deleted '{$title}'." : "Approved '{$title}'."),
             'r' => $this->ask('Revert', match ($status) {
                 NoteReview::NEW => "Revert the new note '{$title}'? It is deleted.",
                 NoteReview::DELETE => "Keep '{$title}'? The deletion is called off.",
                 default => "Put '{$title}' back as it was last reviewed? The AI's changes are lost.",
-            }, 'Revert', function () use ($ref, $title): void {
-                $this->data->act('review.revert', $ref, "Reverted '{$title}'.");
+            }, 'Revert', function () use ($shown, $title): void {
+                $this->decide('review.revert', $shown, "Reverted '{$title}'.");
             }),
             'e' => $this->editNote((string) $note['id'], $note['space']),
             'd' => $this->mayWrite($note['space']) ? $this->ask('Delete note', "Delete '{$title}'? This cannot be undone.", 'Delete', function () use ($ref, $title): void {
-                $this->data->act('notes.delete', $ref, "Deleted '{$title}'.");
+                $this->decide('notes.delete', $ref, "Deleted '{$title}'.");
             }) : null,
             default => null,
         };
     }
 
+    /**
+     * @param  array<string, string>  $params
+     */
+    private function decide(string $method, array $params, string $done): void
+    {
+        $this->decided = $this->data->act($method, $params, $done) !== null;
+        // Also when it was refused: then the note is not what this screen shows.
+        $this->viewer->reload();
+    }
+
+    private function onScreen(): ?string
+    {
+        $note = $this->note();
+
+        return $note === null ? null : "{$note['space']}|{$note['id']}|{$note['version']}";
+    }
+
     protected function savedMessage(string $title): string
     {
+        $this->decided = true;
+
         return "Saved and approved '{$title}'.";
     }
 
@@ -141,7 +204,7 @@ final class ReviewTab extends ViewerListTab
                 '-' => Theme::danger(),
                 default => Theme::muted(),
             };
-            foreach (mb_str_split($mark.' '.$text, max(1, $width)) as $part) {
+            foreach (ShownText::wrap($mark.' '.$text, $width) as $part) {
                 $lines[] = Line::fromSpans(Span::styled($part, $style));
             }
         }
