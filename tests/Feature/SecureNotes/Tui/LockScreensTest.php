@@ -19,6 +19,7 @@ use App\SecureNotes\Tui\Viewer\ViewerScreen;
 use PhpTui\Term\Event\CharKeyEvent;
 use PhpTui\Term\KeyCode;
 use PhpTui\Term\KeyModifiers;
+use Tests\Support\FailingBackend;
 use Tests\Support\FakeFido2Runner;
 use Tests\Support\InProcess;
 use Tests\Support\InProcessBackend;
@@ -316,6 +317,39 @@ it('locks once per idle time when another viewer keeps the space open, and says 
     'the space itself' => ['space', 'team', 'Space Team stays open, because another viewer has it open too.'],
     'a project without a password' => ['project', 'open', 'Still open, because another viewer has it open too: Team.'],
 ]);
+
+it('says so when the service does not lock an idle viewer, and asks again after a minute', function (): void {
+    $backend = new FailingBackend(new InProcessBackend($this->svc->client('viewer')));
+    $data = new ViewerData($backend, 'project', 'acme', notifier: new Notifier(fn (string $out) => null));
+    $data->open();
+    $viewer = ViewerScreen::viewer($data, $this->suspend);
+    openScreen($viewer);
+    $backend->fails = 'lock';
+    idleFor($viewer, 1801);
+    for ($i = 0; $i < 20; $i++) {
+        $viewer->tick();
+    }
+    expect($backend->failed)->toBe(1)
+        ->and($viewer->status()->text())->toContain('That failed, and it is still open: No lock today.')->not->toContain('another viewer');
+
+    $backend->fails = null;
+    $data->stayedOpenAt -= 61;
+    $viewer->tick();
+    expect($viewer->showsLockScreen())->toBeTrue();
+});
+
+it('keeps the dashboard locked when the projects and spaces cannot be read', function (): void {
+    $backend = new FailingBackend(new InProcessBackend($this->svc->client('dashboard')));
+    $viewer = DashboardScreen::viewer(new DashboardData($backend), new Launcher(new ProcessLaunchRunner, $this->home), $this->suspend);
+    $backend->fails = 'container.list';
+    openScreen($viewer);
+    expect($viewer->showsLockScreen())->toBeTrue()
+        ->and(Render::text($viewer->build(), 110, 30))->toContain('The projects and spaces cannot be read: No container.list today.');
+
+    $backend->fails = null;
+    openScreen($viewer);
+    expect($viewer->showsLockScreen())->toBeFalse();
+});
 
 it('locks an idle viewer itself, says why, and wipes the key in the service', function (): void {
     [$viewer] = lockedViewer($this, idleLockSeconds: 1800);
