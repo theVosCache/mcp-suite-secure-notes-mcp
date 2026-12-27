@@ -53,6 +53,29 @@ final class ShownText
     }
 
     /**
+     * Cuts one line at the width of the pane, not at words, and keeps its spaces.
+     *
+     * @return non-empty-list<string>
+     */
+    public static function cut(string $line, int $width): array
+    {
+        preg_match_all('/\X/u', $line, $graphemes);
+        $lines = [''];
+        $used = 0;
+        foreach ($graphemes[0] as $grapheme) {
+            $wide = mb_strwidth($grapheme);
+            if ($used > 0 && $used + $wide > $width) {
+                $lines[] = '';
+                $used = 0;
+            }
+            $lines[array_key_last($lines)] .= $grapheme;
+            $used += $wide;
+        }
+
+        return $lines;
+    }
+
+    /**
      * @return non-empty-list<string>
      */
     private static function wrapLine(string $line, int $width): array

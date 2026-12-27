@@ -13,6 +13,11 @@ versioning.
   for how it opens, Ctrl+K for a security key, and the key's PIN asked on the screen.
 - The dashboard has an Overview tab: the keyring, the projects and spaces side by side, and what changed last. o or Enter
   opens a viewer from there.
+- The Notes tab is a folder tree with a preview: markdown or raw text (m), a table as a grid (`[` `]` scroll, w wraps). A
+  project's linked spaces are branches of their own. t makes a table; title, folder and summary are in the edit form.
+- A Notes Index tab for projects and spaces: exactly what an AI reads with `notes_index`, readable or as raw JSON (r).
+- A Settings tab for projects: name, template, protection, and the linked spaces with their mode. Changing the
+  protection asks for the current password again.
 - A viewer's Overview shows the AI calls of this session, the access tokens for the project, and the project info beside
   them (PgUp/PgDn scroll it).
 - The Spaces tab opens a linked space's notes in place; a locked space is unlocked there first.
@@ -21,6 +26,8 @@ versioning.
 - A viewer locks itself after the idle time and says so; when the service locked it, it says why.
 
 ### Changed
+- The service lets a viewer change only what it has open: the name, template and links of its own project, and the
+  protection of its own container.
 - The viewers are titled "Project X" and "Space X".
 - The dashboard is titled "securenotes dashboard" and has a tab for projects and one for spaces, with the number of items
   and the last change per row.
@@ -33,6 +40,11 @@ versioning.
   `version`, which `review.approve` and `review.revert` ask for): a note an AI changes meanwhile is shown again first.
 - The screens draw no control characters from notes, client names or reasons, so an AI's text cannot steer the terminal.
 - A list keeps its selected item when rows are added or removed above it.
+- The dashboard and Settings show a new recovery key before anything is made or changed, and go on only when you typed
+  its last 8 characters.
+- Changing a project's protection ends its access tokens: they held the old key.
+- Deleting a note in a viewer is refused when it changed after the question came up.
+- A linked space is found by its slug first, and by its name only when no slug matches.
 - A wrong PIN is tried on one security key only, also when more keys are set up: a key allows only a few wrong PINs.
 - An unlock fails, and locks again, when the notes cannot be read; before, the viewer opened without notes.
 - The TUI package is 0.5.0, which has the lock screen.

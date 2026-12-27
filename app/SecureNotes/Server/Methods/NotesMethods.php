@@ -18,6 +18,7 @@ use App\SecureNotes\Notes\NoteOperations;
 use App\SecureNotes\Notes\NoteService;
 use App\SecureNotes\Projects\ProjectInfoOperations;
 use App\SecureNotes\Server\ServiceState;
+use App\SecureNotes\Support\PickSpace;
 use Closure;
 use InvalidArgumentException;
 use TheVosCache\McpSuite\Service\Server\Call;
@@ -241,6 +242,7 @@ final readonly class NotesMethods implements Handler
             'path' => $note->path(),
             'review' => $note->review?->toArray(),
             'version' => $note->version(),
+            'updated_at' => $note->updatedAt,
             'diff' => (new NoteDiff)->lines($note->review?->previous === null ? null : Note::fromArray($note->id, $note->review->previous), $note),
         ];
         $notes = array_map(fn (Note $note): array => $describe($note, null), (new NoteService($session))->unreviewed());
@@ -337,13 +339,7 @@ final readonly class NotesMethods implements Handler
      */
     private function linkedConfig(ContainerConfig $project, string $nameOrSlug): ?ContainerConfig
     {
-        foreach ($this->state->store()->spaces() as $space) {
-            if ($space->linkFor($project->id) !== null && ($space->slug === $nameOrSlug || strcasecmp($space->name, $nameOrSlug) === 0)) {
-                return $space;
-            }
-        }
-
-        return null;
+        return PickSpace::from(array_filter($this->state->store()->spaces(), fn (ContainerConfig $space): bool => $space->linkFor($project->id) !== null), $nameOrSlug);
     }
 
     /**
@@ -376,13 +372,9 @@ final readonly class NotesMethods implements Handler
     private function targetSlug(Call $call, ContainerConfig $base, array $spaces): array
     {
         $space = $call->params['space'] ?? null;
-        foreach ($spaces as $linked) {
-            if (is_string($space) && ($linked->slug === trim($space) || strcasecmp($linked->name, trim($space)) === 0)) {
-                return ['space', $linked->slug];
-            }
-        }
+        $linked = is_string($space) ? PickSpace::from($spaces, $space) : null;
 
-        return [$base->kind->value, $base->slug];
+        return $linked === null ? [$base->kind->value, $base->slug] : ['space', $linked->slug];
     }
 
     /**

@@ -160,8 +160,8 @@ final class ReviewTab extends ViewerListTab
                 $this->decide('review.revert', $shown, "Reverted '{$title}'.");
             }),
             'e' => $this->editNote((string) $note['id'], $note['space']),
-            'd' => $this->mayWrite($note['space']) ? $this->ask('Delete note', "Delete '{$title}'? This cannot be undone.", 'Delete', function () use ($ref, $title): void {
-                $this->decide('notes.delete', $ref, "Deleted '{$title}'.");
+            'd' => $this->mayWrite($note['space']) ? $this->ask('Delete note', "Delete '{$title}'? This cannot be undone.", 'Delete', function () use ($ref, $note, $title): void {
+                $this->decide('notes.delete', [...$ref, 'expected_updated_at' => $note['updated_at']], "Deleted '{$title}'.");
             }) : null,
             default => null,
         };

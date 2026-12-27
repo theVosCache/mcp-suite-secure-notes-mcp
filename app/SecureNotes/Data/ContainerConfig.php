@@ -140,7 +140,7 @@ final readonly class ContainerConfig
     }
 
     /**
-     * The slug of the template a project was made with, or null (projects made before templates, spaces).
+     * The slug of the template a project uses, or null (projects without one, spaces).
      */
     public function template(): ?string
     {
@@ -149,9 +149,9 @@ final readonly class ContainerConfig
         return is_string($template) && $template !== '' ? $template : null;
     }
 
-    public function withTemplate(string $template): self
+    public function withTemplate(?string $template): self
     {
-        return $this->copy(['settings' => ['template' => $template] + $this->settings]);
+        return $this->copy(['settings' => $template === null ? array_diff_key($this->settings, ['template' => true]) : ['template' => $template] + $this->settings]);
     }
 
     public function withName(string $name): self

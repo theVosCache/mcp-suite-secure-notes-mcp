@@ -27,7 +27,7 @@ use TheVosCache\McpSuite\Tui\Testing\Render;
 const OVERVIEW = 0;
 const SPACES = 2;
 const REVIEW = 3;
-const INFO = 4;
+const INFO = 5;
 
 beforeEach(function (): void {
     LocalTime::use('UTC');
@@ -90,7 +90,7 @@ it('titles the viewer "Project X" or "Space X", with the code at the right and h
     [$project, $data] = openTab($this, OVERVIEW);
     $first = explode("\n", Render::text($project->build(), 120, 34))[0];
     expect($first)->toStartWith('╭Project Acme─')->toContain("AI {$data->unlocker->code} · 0");
-    for ($tab = 0; $tab < 5; $tab++) {
+    for ($tab = 0; $tab < 7; $tab++) {
         expect($project->activeTab()->hint())->not->toContain('Tab next tab')->not->toContain('Esc lock');
         Keys::press($project, KeyCode::Tab);
     }
@@ -306,7 +306,7 @@ it('approves, reverts after asking, edits and so approves, and deletes after ask
 
     $write('Edit');
     Keys::type($viewer, 'e');
-    expect(flat($viewer))->toContain('Edit note: title')->toContain('Body (markdown)');
+    expect(flat($viewer))->toContain('Edit note in Project Acme: title')->toContain('Body (markdown)');
     Keys::press($viewer, KeyCode::Tab, 3);
     Keys::type($viewer, ', and me');
     ctrlS($viewer);
@@ -619,6 +619,18 @@ it('closes the table editor when its note is deleted', function (): void {
     expect($viewer->activeTab()->isEditing())->toBeFalse()->and($data->message->text())->toContain('The note is no longer there.');
 });
 
+it('selects another AI session when the selected last one leaves', function (): void {
+    [$viewer, $data] = openTab($this, OVERVIEW);
+    $ais = array_map(fn (int $number): RecordingCaller => aiOf($this, $data), range(1, 12));
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Down, 11);
+    $before = substr_count(Render::text($viewer->build(), 80, 24), 'claude-code ');
+    end($ais)->client->disconnect();
+    $viewer->tick();
+    $text = Render::text($viewer->build(), 80, 24);
+    expect($data->sessions)->toHaveCount(11)->and($text)->toContain('▸ claude-code')->and(substr_count($text, 'claude-code '))->toBe($before);
+});
+
 it('counts the access tokens on a small Overview when they do not fit', function (): void {
     [$viewer, $data] = openTab($this, OVERVIEW);
     foreach (range(1, 8) as $number) {
@@ -646,7 +658,7 @@ it('draws no control characters from what an AI wrote, on any tab', function ():
         return $text;
     };
     expect($check())->toContain('bad');
-    foreach (range(1, 4) as $tab) {
+    foreach (range(1, 6) as $tab) {
         Keys::press($viewer, KeyCode::Tab);
         $check();
         foreach (range(1, 2) as $row) {
@@ -654,6 +666,7 @@ it('draws no control characters from what an AI wrote, on any tab', function ():
             $check();
         }
     }
+    Keys::press($viewer, KeyCode::BackTab);
     Keys::type($viewer, 'v');
     expect($check())->toContain('Would become:')->toContain('PWNED');
     Keys::type($viewer, 'a');
@@ -662,7 +675,7 @@ it('draws no control characters from what an AI wrote, on any tab', function ():
     expect($check())->toContain('PWNED');
 
     // The status line names the note.
-    Keys::press($viewer, KeyCode::BackTab);
+    Keys::press($viewer, KeyCode::BackTab, 2);
     foreach (range(1, 2) as $note) {
         Keys::type($viewer, 'a');
         $said[] = $check();

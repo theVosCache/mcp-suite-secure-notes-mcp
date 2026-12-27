@@ -341,3 +341,14 @@ it('says so when the running service is of the version before', function (): voi
     expect($status->getExitCode())->not->toBe(0)
         ->and($status->getOutput().$status->getErrorOutput())->toContain('speaks API version 2, not 3');
 });
+
+it('changes a project\'s template through a real socket', function (): void {
+    $this->svc->stop();
+    Tool::serve($this->home);
+    $viewer = Tool::client($this->home, 'viewer');
+    $viewer->call('tui.open', ['kind' => 'project', 'slug' => 'plain']);
+    $viewer->call('container.template', ['slug' => 'plain', 'template' => $viewer->call('template.list')['templates'][0]['slug']]);
+    expect($viewer->call('project_info.get')['template'])->not->toBeNull();
+    $viewer->call('container.template', ['slug' => 'plain', 'template' => null]);
+    expect($viewer->call('project_info.get')['template'])->toBeNull();
+});

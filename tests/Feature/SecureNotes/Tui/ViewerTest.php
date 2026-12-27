@@ -109,7 +109,7 @@ it('writes a note in the TUI, reviewed at once, and approves what an AI wrote', 
     Keys::type($viewer, 'ops');
     Keys::press($viewer, KeyCode::Tab);
     Keys::type($viewer, 'How we run it.');
-    $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+    Keys::press($viewer, KeyCode::Tab);
     Keys::type($viewer, 'Step one.');
     Keys::press($viewer, KeyCode::Enter);
     Keys::type($viewer, 'Step two.');
@@ -117,7 +117,7 @@ it('writes a note in the TUI, reviewed at once, and approves what an AI wrote', 
     $viewer->tick();
 
     $text = Render::text($viewer->build(), 110, 30);
-    expect($text)->toContain('ops/Runbook')->toContain('Step one.')->toContain('Step two.')
+    expect($text)->toContain('▾ ops (1)')->toContain('Runbook')->toContain('Step one.')->toContain('Step two.')
         ->and($data->review)->toBe([]);
 
     $ai = $this->svc->client('mcp', 'claude-code');
@@ -172,14 +172,16 @@ it('refuses a title, folder and summary change based on an older version, instea
     $note = $data->act('notes.create', ['title' => 'Plan', 'summary' => 'Old summary.', 'body' => 'x'])['note'];
     $viewer->tick();
     Keys::press($viewer, KeyCode::Tab);
-    Keys::type($viewer, 't');
+    Keys::type($viewer, 'e');
+    Keys::type($viewer, 'My ');
 
     $data->act('notes.update', ['id' => $note['id'], 'summary' => 'Newer summary.', 'expected_updated_at' => $note['updated_at']]);
     $viewer->tick();
     $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
     $viewer->tick();
 
-    expect($data->backend->call('notes.get', ['id' => $note['id']])['note']['summary'])->toBe('Newer summary.');
+    expect($data->backend->call('notes.get', ['id' => $note['id']])['note'])->toMatchArray(['summary' => 'Newer summary.', 'title' => 'Plan'])
+        ->and($data->message->text())->toContain('This note was changed elsewhere');
 });
 
 it('lets Esc release the encrypted spaces a plain project holds, and keeps the project open', function (): void {
@@ -361,7 +363,7 @@ it('shows an AI\'s project info request in full before it is saved on a', functi
     $viewer->tick();
 
     expect(Render::text($viewer->build(), 140))->toContain('Project info (1)')->toContain('An AI asks to change the project info');
-    Keys::press($viewer, KeyCode::Tab, 4);
+    Keys::press($viewer, KeyCode::Tab, 5);
     expect(Render::text($viewer->build(), 140))->toContain('claude-code (says so itself): Change');
 
     // The first a opens the whole change; nothing is saved yet.

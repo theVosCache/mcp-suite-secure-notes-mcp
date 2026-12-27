@@ -66,8 +66,42 @@ it('makes the keyring from the Security tab when there is none, with no lock bef
     Keys::press($viewer, KeyCode::Enter);
     $viewer->tick();
 
-    expect($data->keyring)->not->toBeNull()
-        ->and(Render::text($viewer->build(), 120))->toContain('Recovery key');
+    // Nothing is stored before the user has the recovery key: Enter alone does not go on.
+    expect(Render::text($viewer->build(), 120))->toContain('Recovery key: write it down now');
+    Keys::press($viewer, KeyCode::Enter);
+    $viewer->tick();
+    expect($data->keyring)->toBeNull()->and(Render::text($viewer->build(), 120))->toContain('These are not the last 8 characters');
+
+    $key = typeRecoveryKey($viewer);
+    $viewer->tick();
+    expect($data->keyring)->not->toBeNull()->and(Render::text($viewer->build(), 120))->not->toContain($key);
+    Keys::press($viewer, KeyCode::Esc);
+    openScreen($viewer, $key);
+    expect($viewer->showsLockScreen())->toBeFalse();
+});
+
+it('makes a project with its own password only after its recovery key is confirmed', function (): void {
+    [$viewer, $data] = dashboard($this);
+    $fill = function () use ($viewer): void {
+        Keys::type($viewer, 'n');
+        Keys::type($viewer, 'Vault');
+        Keys::press($viewer, KeyCode::Tab);
+        Keys::press($viewer, KeyCode::Right);
+        Keys::press($viewer, KeyCode::Tab);
+        Keys::type($viewer, 'own password');
+        $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+    };
+    Keys::press($viewer, KeyCode::Tab);
+    $fill();
+    Keys::press($viewer, KeyCode::Esc);
+    $data->reload();
+    $viewer->tick();
+    expect($data->containers)->toBe([]);
+
+    $fill();
+    typeRecoveryKey($viewer);
+    $viewer->tick();
+    expect($data->containers[0])->toMatchArray(['slug' => 'vault', 'protection' => 'own'])->and($viewer->activeTab()->isEditing())->toBeFalse();
 });
 
 it('starts locked with a keyring, opens with its password, and holds nothing', function (): void {

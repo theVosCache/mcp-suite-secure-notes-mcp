@@ -25,8 +25,8 @@ final class ViewerScreen
         return new TabbedViewer(
             fn (): string => ShownText::clean($data->title()),
             fn (): array => SafeTab::around($data->isProject()
-                ? [new OverviewTab($data), new NotesTab($data), new SpacesTab($data, $suspend), new ReviewTab($data), new InfoTab($data)]
-                : [new OverviewTab($data), new NotesTab($data)], $data->message),
+                ? [new OverviewTab($data), new NotesTab($data), new SpacesTab($data, $suspend), new ReviewTab($data), new IndexTab($data), new InfoTab($data), new SettingsTab($data, $suspend)]
+                : [new OverviewTab($data), new NotesTab($data), new IndexTab($data)], $data->message),
             $data->message,
             $timing,
             new LockScreen(new ContainerLock($data, $idleLockSeconds), $data->message, $suspend, (int) config('securenotes.unlock_pause_ms') / 1000),

@@ -19,12 +19,14 @@ use App\SecureNotes\Crypto\Vault\VaultMigrator;
 use App\SecureNotes\Data\ContainerConfig;
 use App\SecureNotes\Data\EncryptionConfig;
 use App\SecureNotes\Data\Keypair;
+use App\SecureNotes\Data\ProjectTemplate;
 use App\SecureNotes\Enums\ContainerKind;
 use App\SecureNotes\Enums\LinkMode;
 use App\SecureNotes\Enums\Protection;
 use App\SecureNotes\Enums\UnlockMethodType;
 use App\SecureNotes\Exceptions\DecryptionFailed;
 use App\SecureNotes\Exceptions\KeyringUnavailable;
+use App\SecureNotes\Server\Access\AccessToken;
 use App\SecureNotes\Server\HeldContainer;
 use App\SecureNotes\Server\ServiceState;
 use App\SecureNotes\Templates\TemplateStore;
@@ -48,12 +50,19 @@ final readonly class ContainerMethods implements Handler
         return [
             'container.list', 'container.create', 'container.rename', 'container.delete',
             'container.link', 'container.unlink', 'container.link.mode',
-            'container.records.replace', 'container.protection', 'container.check',
+            'container.records.replace', 'container.protection', 'container.template', 'container.check',
         ];
     }
 
+    /** What a viewer may change, of the container it has open: its own records and protection. */
+    private const array OWN = ['container.records.replace', 'container.protection'];
+
+    /** And of the project it has open: its name, template and links (its Settings tab). */
+    private const array OWN_PROJECT = ['container.rename', 'container.template', 'container.link', 'container.unlink', 'container.link.mode'];
+
     public function handle(Call $call): array
     {
+        $this->onlyOwn($call);
         try {
             return match ($call->method) {
                 'container.list' => ['containers' => $this->list($call)],
@@ -65,6 +74,7 @@ final readonly class ContainerMethods implements Handler
                 'container.link.mode' => $this->linkMode($call),
                 'container.records.replace' => $this->replaceRecords($call),
                 'container.protection' => $this->protection($call),
+                'container.template' => $this->template($call),
                 'container.check' => $this->check($call),
                 default => throw ServiceError::notFound("No method {$call->method}."),
             };
@@ -185,9 +195,51 @@ final readonly class ContainerMethods implements Handler
     private function rename(Call $call): array
     {
         $config = resolve(RenameContainer::class)->execute($this->state->containerOf($call), $call->string('name'));
+        $this->state->held($config)?->session->updateConfig($config);
         $this->changed($call, $config, 'renamed');
 
         return ['container' => $this->describe($config)];
+    }
+
+    /**
+     * Gives a project another template, or none (`template` null). Only the template: the spaces it names are not
+     * linked, and what the project info holds stays (a field the new template lacks stays while it is filled in).
+     *
+     * @return array<string, mixed>
+     */
+    private function template(Call $call): array
+    {
+        $project = $this->state->find(ContainerKind::Project, $call->string('slug')) ?? throw ServiceError::notFound("There is no project '{$call->string('slug')}'.");
+        $slug = $call->params['template'] ?? null;
+        if ($slug !== null && (! is_string($slug) || ! resolve(TemplateStore::class)->find($slug) instanceof ProjectTemplate)) {
+            throw ServiceError::notFound('There is no such template.');
+        }
+        $updated = $project->withTemplate($slug);
+        $this->state->store()->save($updated);
+        $this->state->held($updated)?->session->updateConfig($updated);
+        $this->changed($call, $updated, 'template');
+
+        return ['container' => $this->describe($updated)];
+    }
+
+    /**
+     * A viewer changes only what it has open: a call for another container is refused.
+     */
+    private function onlyOwn(Call $call): void
+    {
+        $project = in_array($call->method, self::OWN_PROJECT, true);
+        if ($call->connection->kind !== 'viewer' || (! $project && ! in_array($call->method, self::OWN, true))) {
+            return;
+        }
+        $named = match ($call->method) {
+            'container.link', 'container.unlink', 'container.link.mode' => ServiceState::keyOf('project', $call->string('project')),
+            'container.template' => ServiceState::keyOf('project', $call->string('slug')),
+            default => ServiceState::keyOf($call->string('kind'), $call->string('slug')),
+        };
+        $opened = $call->connection->attributes[TuiMethods::OPENED] ?? null;
+        if ($named !== $opened || ($project && ! str_starts_with($named, 'project:'))) {
+            throw ServiceError::refused($project ? 'A viewer changes the name, template and links of the project it has open only.' : 'A viewer changes only what it has open.');
+        }
     }
 
     /**
@@ -273,6 +325,23 @@ final readonly class ContainerMethods implements Handler
     }
 
     /**
+     * The access tokens to a project hold its old master key, which opens nothing any more: they end here, so no screen
+     * shows them as working.
+     */
+    private function endTokens(ContainerConfig $project, Call $call): int
+    {
+        $before = count($this->state->tokens);
+        $this->state->tokens = array_filter($this->state->tokens, fn (AccessToken $token): bool => $token->projectId !== $project->id);
+        $ended = $before - count($this->state->tokens);
+        if ($ended > 0) {
+            $call->service->emit('access.changed', ['what' => 'ended', 'project' => $project->slug]);
+            $this->state->log->write("{$ended} access token(s) for project {$project->slug} ended with its protection change.");
+        }
+
+        return $ended;
+    }
+
+    /**
      * Move an unlocked (or plain) container to another protection, through a new vault generation under a new master
      * key. To `own` the client makes the records and the new key and sends the key sealed to the run key.
      *
@@ -319,9 +388,10 @@ final readonly class ContainerMethods implements Handler
             // Protected from outside its open viewer: it is locked now, and a locked viewer has no code and no calls.
             $this->state->wipe(ServiceState::keyOf($updated->kind->value, $updated->slug), $call->service, 'lock');
         }
+        $ended = $this->endTokens($updated, $call);
         $this->changed($call, $updated, 'protection');
 
-        return ['container' => $this->describe($updated)];
+        return ['container' => $this->describe($updated), 'tokens_ended' => $ended];
     }
 
     /**
