@@ -172,7 +172,7 @@ abstract class ListTab implements Tab
     protected function showRecoveryKey(string $key, Closure $then): void
     {
         $this->openForm(
-            (new Form('Recovery key: write it down now, it is shown only here', "{$key}\n\nType its last 8 characters above to go on. Nothing is changed yet; Esc stops here."))
+            (new Form('Recovery key: write it down now, it is shown only here', "{$key}\n\nType its last 8 characters above to go on. Nothing is changed before that; Esc stops here."))
                 ->text('end', 'The last 8 characters of the recovery key'),
             function (Form $form) use ($key, $then): bool {
                 if (strcasecmp(trim($form->value('end')), substr($key, -8)) !== 0) {

@@ -18,7 +18,7 @@ use TheVosCache\McpSuite\Tui\Form;
 
 /**
  * The keyring: make it (c), or change its password (p). The work runs in this process on a copy of the keyring;
- * the service gets only the new records. Security keys are added with the CLI for now.
+ * the service gets only the new records. Nothing adds a security key yet.
  */
 final class SecurityTab extends ListTab
 {

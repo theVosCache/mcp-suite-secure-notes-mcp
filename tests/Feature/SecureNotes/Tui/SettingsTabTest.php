@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 use App\SecureNotes\Actions\HardwareKeys\AddHardwareKey;
 use App\SecureNotes\Client\KeyringEditor;
+use App\SecureNotes\Containers\ContainerPaths;
 use App\SecureNotes\Containers\ContainerStore;
 use App\SecureNotes\Crypto\Keyring\Keyring;
+use App\SecureNotes\Crypto\Unlock\Credentials;
 use App\SecureNotes\Crypto\Unlock\Fido2\Fido2Runner;
 use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
 use App\SecureNotes\Data\ContainerConfig;
 use App\SecureNotes\Enums\Protection;
 use App\SecureNotes\Server\Access\AccessToken;
+use App\SecureNotes\Tui\ApiBackend;
 use App\SecureNotes\Tui\Backend;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
@@ -275,7 +278,7 @@ function losingAnswers(object $test, bool $alsoAfter): array
 {
     $backend = new class(new InProcessBackend($test->svc->client('viewer')), $alsoAfter) implements Backend
     {
-        private bool $gone = false;
+        public bool $gone = false;
 
         public function __construct(private readonly InProcessBackend $backend, private readonly bool $alsoAfter) {}
 
@@ -312,8 +315,8 @@ it('finds out that a change was made when its answer got lost', function (): voi
     askOwnPassword($viewer);
     $recovery = typeRecoveryKey($viewer);
     expect(storedProject('acme')->protection)->toBe(Protection::Own)
-        ->and($data->message->text())->toBe('The project now uses: own password. The answer got lost, but the change was made.')
-        ->and(Render::text($viewer->build(), 80, 24))->not->toContain('Nothing is changed yet');
+        ->and($data->message->text())->toBe('The project now uses: own password.')
+        ->and(Render::text($viewer->build(), 80, 24))->not->toContain('Nothing is changed before that');
     Keys::press($viewer, KeyCode::Esc);
     openScreen($viewer, $recovery);
     expect($viewer->showsLockScreen())->toBeFalse();
@@ -330,8 +333,131 @@ it('says that a change may have been made when the service stays silent', functi
         $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
     }
     $text = trim((string) preg_replace('/[\s│]+/u', ' ', Render::text($viewer->build(), 80, 24)));
-    expect($text)->toContain('No answer from the service')->toContain("may have been changed to {$label}")->not->toContain('Nothing is changed yet');
+    expect($text)->toContain('No answer from the service')->toContain("may have been changed to {$label}")->not->toContain('Nothing is changed before that');
 })->with([[0, 'own password'], [1, 'no password']]);
+
+/**
+ * A viewer on its Protection row whose connection is lost at the protection change: the service made it already, or it
+ * never got there. As the client does, the change is then sent again on a new connection.
+ *
+ * @return array{TabbedViewer, ViewerData}
+ */
+function droppingConnection(object $test, bool $made, string $slug = 'acme'): array
+{
+    $connect = fn (): InProcessBackend => new InProcessBackend($test->svc->client('viewer'));
+    $backend = new class($connect, $made) implements Backend
+    {
+        private InProcessBackend $now;
+
+        private bool $dropped = false;
+
+        /** Told twice, as the real one does: when the socket is gone, and when it has connected again. */
+        private int $tell = 0;
+
+        /** @param  Closure(): InProcessBackend  $connect */
+        public function __construct(private readonly Closure $connect, private readonly bool $made)
+        {
+            $this->now = $connect();
+        }
+
+        public function call(string $method, array $params = []): array
+        {
+            if ($method === 'container.protection' && ! $this->dropped) {
+                $this->dropped = true;
+                $this->tell = 2;
+                if ($this->made) {
+                    $this->now->call($method, $params);
+                }
+                $this->now->caller->client->disconnect();
+                $this->now = ($this->connect)();
+            }
+
+            return $this->now->call($method, $params);
+        }
+
+        public function events(): array
+        {
+            $lost = $this->tell-- > 0 ? [['event' => ApiBackend::CONNECTION_LOST, 'data' => []]] : [];
+
+            return [...$lost, ...$this->now->events()];
+        }
+    };
+    $data = new ViewerData($backend, 'project', $slug, notifier: new Notifier(fn (string $out) => null));
+    $data->open();
+    $viewer = ViewerScreen::viewer($data, fn (Closure $work, ?string $notice = null): mixed => $work());
+    if ($viewer->showsLockScreen()) {
+        openScreen($viewer);
+    }
+    Keys::press($viewer, KeyCode::BackTab);
+    Keys::press($viewer, KeyCode::Down, PROTECTION);
+
+    return [$viewer, $data];
+}
+
+it('says what became of a change when the service answers again', function (): void {
+    [$viewer, $data] = losingAnswers($this, alsoAfter: true);
+    askOwnPassword($viewer);
+    typeRecoveryKey($viewer);
+    $data->backend->gone = false;
+    $viewer->tick();
+    expect($data->message->text())->toBe('The protection was changed to: own password.')->and($data->unsureChange)->toBeNull();
+});
+
+it('never takes another own password for the one it sent', function (): void {
+    [$viewer, $data] = losingAnswers($this, alsoAfter: false);
+    askOwnPassword($viewer);
+    // Another password got there first: the service refuses this one.
+    $other = resolve(Credentials::class)->enroll('someone else');
+    $path = app(ContainerPaths::class)->config('acme');
+    $intercept = fn () => file_put_contents($path, json_encode(storedProject('acme')->withProtection(Protection::Own, null, $other['encryption'], storedProject('acme')->keypair)->toArray()));
+    $intercept();
+    $recovery = typeRecoveryKey($viewer);
+
+    expect($data->message->text())->toContain('Nothing was changed: ')->not->toContain('now uses')
+        ->and(shown($viewer))->toContain($recovery);
+});
+
+it('says on the lock screen what became of a change when the connection was lost', function (bool $made, string $says, string $opens): void {
+    [$viewer, $data] = droppingConnection($this, $made);
+    askOwnPassword($viewer);
+    typeRecoveryKey($viewer);
+    // Not made: sent again on the new connection, where the project is not open yet, it is refused.
+    expect(storedProject('acme')->protection)->toBe($made ? Protection::Own : Protection::Keyring)
+        ->and($viewer->showsLockScreen())->toBeTrue()
+        ->and(trim((string) preg_replace('/[\s│]+/u', ' ', Render::text($viewer->build(), 80, 24))))->toContain($says);
+    openScreen($viewer, $opens);
+    expect($viewer->showsLockScreen())->toBeFalse()->and($data->unsureChange)->toBeNull();
+})->with([
+    'made' => [true, 'the protection was changed to own password. Enter the new password, or the recovery key you wrote down.', 'own password'],
+    'not made' => [false, 'the protection was not changed to own password. It opens as before.', 'keyring password'],
+]);
+
+it('keeps a code for the AI when the answer to "no password" got lost with the connection', function (): void {
+    [$viewer, $data] = droppingConnection($this, made: true);
+    pickProtection($viewer, 1);
+    Keys::type($viewer, 'keyring password');
+    submitForm($viewer);
+
+    expect(storedProject('acme')->protection)->toBe(Protection::None)->and($viewer->showsLockScreen())->toBeFalse()
+        ->and($data->message->text())->toBe('The project now uses: no password.')
+        ->and($data->unlocker->code)->not->toBeNull()->and($data->codeTitle())->toContain((string) $data->unlocker->code)
+        ->and($this->svc->state()->codes->targetOf(999, (string) $data->unlocker->code, $this->svc->service))->toBe('project:acme');
+});
+
+it('says that the connection was lost when a change of a plain project never got there', function (): void {
+    [$viewer, $data] = droppingConnection($this, made: false, slug: 'other');
+    pickProtection($viewer, 1);
+    foreach (['own password', 'own password'] as $secret) {
+        Keys::type($viewer, $secret);
+        Keys::press($viewer, KeyCode::Tab);
+    }
+    submitForm($viewer);
+    $recovery = typeRecoveryKey($viewer);
+    expect($data->message->text())->toBe('Nothing was changed: the connection to the service was lost. Try again.')
+        ->and(shown($viewer))->toContain($recovery);
+    submitForm($viewer);
+    expect(storedProject('other')->protection)->toBe(Protection::Own);
+});
 
 it('says that nothing was changed when the service refuses it, and keeps the recovery key on screen', function (): void {
     $backend = new FailingBackend(new InProcessBackend($this->svc->client('viewer')));

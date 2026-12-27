@@ -282,7 +282,7 @@ final class SettingsTab extends ViewerListTab
             }
             unset($secret);
         }
-        $this->showRecoveryKey($own['recovery_key'], fn (): bool => $this->send($target, fn (): int => $change->send($own['change'])));
+        $this->showRecoveryKey($own['recovery_key'], fn (): bool => $this->send($target, fn (): int => $change->send($own['change']), $own['change']['encryption']));
 
         return true;
     }
@@ -292,29 +292,39 @@ final class SettingsTab extends ViewerListTab
      * the change was made, and a resent call is refused then.
      *
      * @param  Closure(): int  $change  gives how many access tokens ended with it
+     * @param  array<string, mixed>|null  $encryption  the records it sends, for an own password
      */
-    private function send(Protection $target, Closure $change): bool
+    private function send(Protection $target, Closure $change, ?array $encryption = null): bool
     {
+        $lost = $this->viewer->connectionsLost;
         try {
             $ended = $change();
         } catch (RuntimeException $problem) {
-            try {
-                $now = $this->viewer->unlocker->refresh()['container']['config']['protection'];
-            } catch (RuntimeException) {
-                $this->viewer->reload();
-                // Closes the form: what it says ("nothing is changed yet") may no longer be true.
-                $this->ask('No answer from the service', 'The protection may have been changed to '.$target->label().' all the same: nobody could say so here.'
+            $this->viewer->reload();
+            // Also takes in a lost connection, which locks the screen and ends the code.
+            $this->viewer->tick();
+            $locked = $this->viewer->isEncrypted() && $this->viewer->isLocked();
+            if ($locked || $this->viewer->problem !== null) {
+                // The lock screen takes this one away; it says there what became of the change.
+                $this->viewer->unsureChange = ['target' => $target, 'encryption' => $encryption];
+            }
+            if ($this->viewer->problem !== null) {
+                // Closes the form: what it says may no longer be true.
+                $this->ask('No answer from the service', "The protection may have been changed to {$target->label()} all the same."
                     .($target === Protection::Own ? ' If so, the new password opens the project, and the recovery key you wrote down.' : '')
                     ."\n\nLook at Protection in this tab when the service answers again.\n\n(".$problem->getMessage().')', 'OK', fn () => null);
 
                 return true;
             }
-            if ($now !== $target->value) {
-                $this->viewer->message->set('Nothing was changed: '.$problem->getMessage(), true);
+            if ($locked) {
+                return true;
+            }
+            if (! ProtectionChange::isMade($this->viewer->opened['container']['config'], $target, $encryption)) {
+                $this->viewer->message->set('Nothing was changed: '.($this->viewer->connectionsLost > $lost ? 'the connection to the service was lost. Try again.' : $problem->getMessage()), true);
 
                 return false;
             }
-            $this->changed($target, 'The answer got lost, but the change was made.');
+            $this->changed($target, '');
 
             return true;
         }

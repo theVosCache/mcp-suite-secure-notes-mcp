@@ -13,7 +13,8 @@ security expert.** A **design-only review by a fresh Claude subagent** (no conte
 fixed and the other findings are listed in section 9.
 Built: phases 1 to 8 of the build plan (the crypto, the service, containers, links, unlocking, the notes, review and
 project info in the service, the MCP server, the dashboard, the container viewers, access tokens and the release),
-and the viewer code rework (0.2.0: an AI reaches an open viewer only with its code).
+the viewer code rework (0.2.0: an AI reaches an open viewer only with its code), and the lock screens and new tabs of
+0.4.0, each pull request reviewed by a fresh Claude session (not a security audit).
 
 Code to read alongside this page (all under `app/SecureNotes/`): `Crypto/CryptoService.php`, `Crypto/Vault/*`,
 `Crypto/Keyring/*`, `Crypto/Unlock/*`, `Crypto/Handover/*`, `Containers/*`, `Server/*`, `Client/*`.
