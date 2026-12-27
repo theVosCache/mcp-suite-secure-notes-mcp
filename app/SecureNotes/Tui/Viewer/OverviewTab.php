@@ -80,21 +80,21 @@ final class OverviewTab implements Tab
     }
 
     /**
-     * Three panes, as high as their text needs at this width; the AI activity gets the rest.
+     * Three panes. The AI access comes first when there is little room: who can reach the notes must not fall off. The
+     * activity keeps a line at least, and the summary gets the rest, up to what its text needs.
      */
     private function left(): Widget
     {
         return BufferWidget::new(function (BufferContext $context): void {
             $width = max(1, $context->area->width - 4);
-            $text = new MarkdownRenderer;
-            $summary = $text->plain(implode("\n", $this->summary()), $width);
-            $access = array_merge(...array_map(fn (string $line): array => $text->plain($line, $width), $this->access()));
-            // The activity keeps two lines at least.
-            $room = max(3, $context->area->height - count($summary) - 2 - 4);
+            $height = $context->area->height;
+            $summary = (new MarkdownRenderer)->plain(implode("\n", $this->summary()), $width);
+            $access = $this->access($width, max(1, $height - 3 - min(count($summary) + 2, 5) - 2));
+            $summaryHeight = max(3, min(count($summary) + 2, $height - 3 - count($access) - 2));
 
             $context->draw(GridWidget::default()
                 ->direction(Direction::Vertical)
-                ->constraints(Constraint::length(count($summary) + 2), Constraint::length(min(count($access) + 2, $room)), Constraint::min(3))
+                ->constraints(Constraint::length($summaryHeight), Constraint::length(count($access) + 2), Constraint::min(0))
                 ->widgets(
                     Theme::pane($this->data->name(), ParagraphWidget::fromLines(...$summary)),
                     Theme::pane('AI access', ParagraphWidget::fromLines(...$access)),
@@ -127,27 +127,56 @@ final class OverviewTab implements Tab
     }
 
     /**
-     * @return non-empty-list<string>
+     * The code, the AI sessions and the access tokens, in at most $room lines. What explains goes first when it does not
+     * fit, then the tokens; of the sessions the selected one always shows.
+     *
+     * @return list<Line>
      */
-    private function access(): array
+    private function access(int $width, int $room): array
     {
-        if ($this->data->unlocker->code === null) {
-            $lines = ['There is no code'.($this->data->isLocked() && $this->data->isEncrypted() ? ' while it is locked.' : ': press c to make one.')];
-        } else {
-            $lines = [$this->data->codeHidden
-                ? 'The code is hidden (h shows it).'
-                : 'Give an AI the code at the top right to let it in.'];
-            $lines[] = 'AI sessions using this viewer\'s code'.($this->data->sessions === [] ? ': none' : '');
-        }
-        foreach ($this->data->sessions as $i => $session) {
-            $mark = $i === $this->selected ? '▸ ' : '  ';
-            $lines[] = "{$mark}{$session['client']} (says so itself) · since ".$this->time($session['since'], 'H:i').' · last call '.$this->time($session['last_call'], 'H:i');
-        }
-        foreach ($this->data->tokens as $token) {
-            $lines[] = "Access token: {$token['client']} (says so itself), until ".$this->time($token['until'], 'Y-m-d H:i');
+        $text = new MarkdownRenderer;
+        $plain = fn (string $line): array => $text->plain($line, $width);
+        $code = $plain(match (true) {
+            $this->data->unlocker->code !== null => $this->data->codeHidden ? 'The code is hidden (h shows it).' : 'Give an AI the code at the top right to let it in.',
+            $this->data->isLocked() && $this->data->isEncrypted() => 'There is no code while it is locked.',
+            default => 'There is no code: press c to make one.',
+        });
+        $tokens = array_merge(...array_map(fn (array $token): array => $plain("Access token: {$token['client']} (says so itself), until ".$this->time($token['until'], 'Y-m-d H:i')), $this->data->tokens));
+        $count = count($this->data->sessions);
+        if ($count === 0) {
+            $none = $this->data->unlocker->code === null ? [] : $plain("AI sessions using this viewer's code: none");
+
+            return array_slice([...$code, ...$none, ...$tokens], 0, $room);
         }
 
-        return $lines;
+        $head = $plain($width < 48 ? "AI sessions (self-named): {$count}" : "AI sessions using this viewer's code: {$count}");
+        $sessions = array_map(fn (int $row): Line => Line::fromString($this->session($row, $width)), array_keys($this->data->sessions));
+        $selected = min($this->selected, $count - 1);
+        $left = $room - $count - count($head);
+        if ($left < 0) {
+            $shown = max(1, $room - count($head));
+
+            return array_slice([...$head, ...array_slice($sessions, max(0, min($selected, $count - $shown)), $shown)], 0, max(2, $room));
+        }
+        $code = count($code) <= $left ? $code : [];
+
+        return [...$code, ...$head, ...$sessions, ...array_slice($tokens, 0, $left - count($code))];
+    }
+
+    /**
+     * An AI session on one line: its name is cut, never its times, for two sessions can have the same name.
+     */
+    private function session(int $row, int $width): string
+    {
+        $session = $this->data->sessions[$row];
+        [$since, $last] = [$this->time($session['since'], 'H:i'), $this->time($session['last_call'], 'H:i')];
+        $times = match (true) {
+            $width < 48 => " {$since} last {$last}",
+            $width < 64 => " (says so itself) {$since} last {$last}",
+            default => " (says so itself) · since {$since} · last call {$last}",
+        };
+
+        return ($row === $this->selected ? '▸ ' : '  ').mb_strimwidth($session['client'], 0, max(4, $width - 2 - mb_strwidth($times)), '…').$times;
     }
 
     /**
@@ -167,7 +196,7 @@ final class OverviewTab implements Tab
                 Span::fromString($this->time($call['time'], 'H:i:s').'  '),
                 Span::styled($ok ? 'ok    ' : 'failed', $ok ? Theme::muted() : Theme::danger()),
                 // After the time and the outcome, cut to what is left of the line.
-                Span::fromString(mb_strimwidth("  {$who}  {$call['tool']}".($ok ? '' : " ({$call['outcome']})"), 0, max(2, $width - 16), '…')),
+                Span::fromString(mb_strimwidth("  {$call['tool']}".($ok ? '' : " ({$call['outcome']})")."  {$who}", 0, max(2, $width - 16), '…')),
             );
         }, $this->data->calls);
     }
@@ -235,7 +264,7 @@ final class OverviewTab implements Tab
             $session = $this->data->sessions[$this->selected];
             $this->armed = 'd';
             $this->armedSession = (string) $session['id'];
-            $this->data->message->set("Press d again to drop {$session['client']}: it no longer reaches this container.");
+            $this->data->message->set("Press d again to drop {$session['client']} (since ".$this->time($session['since'], 'H:i').'): it no longer reaches this container.');
         }
     }
 

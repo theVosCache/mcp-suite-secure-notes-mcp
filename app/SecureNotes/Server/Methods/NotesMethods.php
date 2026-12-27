@@ -240,6 +240,7 @@ final readonly class NotesMethods implements Handler
             'space' => $space,
             'path' => $note->path(),
             'review' => $note->review?->toArray(),
+            'version' => $note->version(),
             'diff' => (new NoteDiff)->lines($note->review?->previous === null ? null : Note::fromArray($note->id, $note->review->previous), $note),
         ];
         $notes = array_map(fn (Note $note): array => $describe($note, null), (new NoteService($session))->unreviewed());
@@ -275,7 +276,11 @@ final readonly class NotesMethods implements Handler
             $target ?? throw ServiceError::invalid("The space '{$space}' is not linked here or is locked.");
         }
         $service = new NoteService($target);
-        $approve ? $service->approve($call->string('id')) : $service->revert($call->string('id'));
+        $note = $service->get($call->string('id')) ?? throw ServiceError::notFound('Note not found.');
+        if (! hash_equals($note->version(), $call->string('version'))) {
+            throw new ServiceError('conflict', "'{$note->title}' was changed after it was shown. Look at it again first.");
+        }
+        $approve ? $service->approve($note->id) : $service->revert($note->id);
         $call->service->emit('review.changed', ['kind' => $session->config()->kind->value, 'slug' => $session->config()->slug]);
         $call->service->emit('notes.changed', ['kind' => $target->config()->kind->value, 'slug' => $target->config()->slug, 'what' => $call->method]);
 

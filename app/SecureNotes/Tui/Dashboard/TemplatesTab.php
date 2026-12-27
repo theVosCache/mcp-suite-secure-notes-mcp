@@ -38,6 +38,11 @@ final class TemplatesTab extends ListTab
         return array_map(fn (array $t): string => sprintf('%-14s %s', $t['slug'], $t['name']), $this->dashboard->templates);
     }
 
+    protected function itemKeys(): array
+    {
+        return array_map(fn (array $template): string => "slug:{$template['slug']}", $this->dashboard->templates);
+    }
+
     protected function detail(): string
     {
         $t = $this->current();

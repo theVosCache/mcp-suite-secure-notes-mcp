@@ -63,6 +63,11 @@ final class AccessTab extends ListTab
             : "token    {$item['project']}  until {$item['expires_at']}", $this->entries());
     }
 
+    protected function itemKeys(): array
+    {
+        return array_map(fn (array $item): string => "{$item['type']}:{$item['id']}", $this->entries());
+    }
+
     protected function detail(): string
     {
         $item = $this->current();

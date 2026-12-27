@@ -29,6 +29,10 @@ versioning.
   asks first.
 - The service answers API version 3 only. `securenotes self-update` replaces every part at once.
 - CI runs on the runner the repository's `CI_RUNNER` variable names.
+- Approving and reverting in the Review tab works only on the version that was on screen (`review.list` gives a
+  `version`, which `review.approve` and `review.revert` ask for): a note an AI changes meanwhile is shown again first.
+- The screens draw no control characters from notes, client names or reasons, so an AI's text cannot steer the terminal.
+- A list keeps its selected item when rows are added or removed above it.
 - A wrong PIN is tried on one security key only, also when more keys are set up: a key allows only a few wrong PINs.
 - An unlock fails, and locks again, when the notes cannot be read; before, the viewer opened without notes.
 - The TUI package is 0.5.0, which has the lock screen.
