@@ -208,6 +208,19 @@ it('keeps nothing of a call on a space whose own viewer is not open', function (
     expect($space->call('tui.calls')['calls'])->toBe([]);
 });
 
+it('keeps nothing for a space viewer that locked itself while the project keeps the space open', function (): void {
+    $space = $this->svc->client('viewer');
+    $own = new Unlocker($space);
+    $own->open('space', 'team');
+    $own->lock();
+    $this->ai->call('session.use', ['code' => $this->tui->code]);
+    $this->ai->call('notes.create', ['space' => 'team', 'title' => 'Plan', 'summary' => 'x', 'body' => 'y']);
+
+    expect(listed($this->cli, 'team')['locked'])->toBeFalse()
+        ->and($space->call('tui.calls')['calls'])->toBe([])
+        ->and($this->viewer->call('tui.calls')['calls'])->toHaveCount(1);
+});
+
 it('shows a call with an access token without an id, and none while the project is locked', function (): void {
     $crypto = new CryptoService;
     $pair = $crypto->generateKeypair();
