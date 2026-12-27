@@ -265,12 +265,13 @@ kinds only, never note text.
 
 **The TUIs** (phase 6): a container TUI asks for the password on its own lock screen, unlocks in its process and
 hands over only seals (above); what was typed is overwritten with `sodium_memzero` right after. The lock screen (the TUI
-package's, 0.4.0) also asks for a security key's **PIN**, in the same process: it is handed to the key's tool for that one
+package's, 0.5.0) also asks for a security key's **PIN**, in the same process: it is handed to the key's tool for that one
 attempt, never sent to the service, and overwritten when the attempt ends, whether it worked or not. PHP makes copies
 while someone types, so this shortens how long a secret is in memory and does not promise that no copy is left. A viewer
 locks itself after the idle time (AI calls count as activity, as in the service). Its Settings tab changes the project's
 protection: it asks for the current password again and checks it in its own process. That stops someone at an open
-screen, not a program: to the service an open container is open. A viewer connection may change only what it has open.
+screen, not a program: to the service an open container is open. The screens show a new recovery key before the change is
+sent and go on only when its last 8 characters were typed. A protection change also ends the project's access tokens. A viewer connection may change only what it has open.
 It shows its code at the top right while unlocked (a key hides it), lists the AI sessions that use it, and can drop
 one or make a new code. Esc locks the container in the service (a space another viewer holds
 too stays open and readable in this viewer, without a code, until the last viewer that holds it locks or closes); quitting, a killed terminal or a closed window ends its connection, which

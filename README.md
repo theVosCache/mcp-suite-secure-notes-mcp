@@ -42,6 +42,8 @@ Shift+Tab switch tabs; Esc or Ctrl+L locks, Esc twice quits, and a screen left a
 (`SECURENOTES_IDLE_LOCK_SECONDS`, 30 minutes by default). A space that a project's viewer also has open
 stays open on your screen; only its code ends.
 
+A new recovery key is shown before anything is made or changed: write it down and type its last 8 characters to go on.
+
 `securenotes dashboard`:
 
 | Tab | What | Keys |
