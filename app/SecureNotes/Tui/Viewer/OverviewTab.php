@@ -142,25 +142,27 @@ final class OverviewTab implements Tab
             default => 'There is no code: press c to make one.',
         });
         $tokens = array_merge(...array_map(fn (array $token): array => $plain("Access token: {$token['client']} (says so itself), until ".$this->time($token['until'], 'Y-m-d H:i')), $this->data->tokens));
+        $tokenCount = Format::count(count($this->data->tokens), 'access token');
         $count = count($this->data->sessions);
         if ($count === 0) {
             $none = $this->data->unlocker->code === null ? [] : $plain("AI sessions using this viewer's code: none");
+            $lines = [...$code, ...$none, ...$tokens];
 
-            return array_slice([...$code, ...$none, ...$tokens], 0, $room);
+            return count($lines) <= $room ? $lines : array_slice([...$plain("{$tokenCount}, no AI sessions"), ...$tokens], 0, $room);
         }
 
-        $head = $plain($width < 48 ? "AI sessions (self-named): {$count}" : "AI sessions using this viewer's code: {$count}");
         $sessions = array_map(fn (int $row): Line => Line::fromString($this->session($row, $width)), array_keys($this->data->sessions));
-        $selected = min($this->selected, $count - 1);
-        $left = $room - $count - count($head);
-        if ($left < 0) {
-            $shown = max(1, $room - count($head));
-
-            return array_slice([...$head, ...array_slice($sessions, max(0, min($selected, $count - $shown)), $shown)], 0, max(2, $room));
+        $head = $plain($width < 48 ? "AI sessions (self-named): {$count}" : "AI sessions using this viewer's code: {$count}");
+        $lines = [...$head, ...$sessions, ...$tokens];
+        if (count($lines) <= $room) {
+            return count($code) + count($lines) <= $room ? [...$code, ...$lines] : $lines;
         }
-        $code = count($code) <= $left ? $code : [];
 
-        return [...$code, ...$head, ...$sessions, ...array_slice($tokens, 0, $left - count($code))];
+        // Not everything fits: the tokens become a count, and the sessions around the selected one show.
+        $head = $tokens === [] ? $head : $plain(Format::count($count, 'AI session')." · {$tokenCount}");
+        $shown = max(1, $room - count($head));
+
+        return [...$head, ...array_slice($sessions, max(0, min($this->selected, $count) - $shown + 1), $shown)];
     }
 
     /**

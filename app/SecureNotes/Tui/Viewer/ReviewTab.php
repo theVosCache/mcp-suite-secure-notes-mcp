@@ -25,7 +25,7 @@ use TheVosCache\McpSuite\Tui\TickResult;
  */
 final class ReviewTab extends ViewerListTab
 {
-    /** How long what an AI just changed must be on screen before a key decides about it. */
+    /** How long something must be on screen before a key decides about it, unless the user picked it. */
     private const float LOOK_SECONDS = 1.0;
 
     /** The note on screen with its version. */
@@ -33,25 +33,36 @@ final class ReviewTab extends ViewerListTab
 
     private float $changedAt = 0.0;
 
-    /** Whether the user decided here: then the next note comes up by their own key. */
+    /** Whether the user just decided here, so that the next note comes up. */
     private bool $decided = false;
+
+    /** Whether what is on screen came up after the user's own decision, and not by a change from elsewhere. */
+    private bool $next = false;
+
+    private bool $started = false;
 
     public function handle(object $event): void
     {
         parent::handle($event);
-        // Another note by the user's own key.
-        $this->shown = $this->onScreen();
+        $now = $this->onScreen();
+        if ($now !== $this->shown) {
+            // Another note, picked by the user's own key.
+            $this->shown = $now;
+            $this->changedAt = 0.0;
+        }
     }
 
     public function tick(): TickResult
     {
         $result = parent::tick();
         $now = $this->onScreen();
-        if ($now !== $this->shown) {
-            $this->changedAt = $this->shown === null || $this->decided ? 0.0 : microtime(true);
-            $this->shown = $now;
+        if ($this->started && $now !== $this->shown) {
+            $this->changedAt = microtime(true);
+            $this->next = $this->decided;
             $this->decided = false;
         }
+        $this->started = true;
+        $this->shown = $now;
 
         return $result;
     }
@@ -130,8 +141,10 @@ final class ReviewTab extends ViewerListTab
         }
         $ref = ['id' => $note['id'], ...($note['space'] === null ? [] : ['space' => $note['space']])];
         $shown = [...$ref, 'version' => $note['version']];
-        if (in_array($char, ['a', 'r', 'e', 'd'], true) && microtime(true) - $this->changedAt < self::LOOK_SECONDS) {
-            $this->viewer->message->set('This just changed: look at it first, then press the key again.', true);
+        // Approving asks nothing more, so also the next note must be seen first; the other keys ask or open it.
+        $guarded = $this->next ? ['a'] : ['a', 'r', 'e', 'd'];
+        if (in_array($char, $guarded, true) && microtime(true) - $this->changedAt < self::LOOK_SECONDS) {
+            $this->viewer->message->set('This only just came on screen: look at it first, then press the key again.', true);
 
             return;
         }
