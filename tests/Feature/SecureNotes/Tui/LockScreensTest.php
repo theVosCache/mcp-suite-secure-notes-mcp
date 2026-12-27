@@ -247,19 +247,75 @@ it('shows the code only after the last stage, and ends it on every lock', functi
         ->and($this->svc->client('mcp')->client->error('session.use', ['code' => $code])['code'])->toBe('code_invalid');
 });
 
-it('leaves nothing unlocked when the notes cannot be read after the keyring stage', function (): void {
+it('says so when it was locked from outside between the stages', function (): void {
     [$viewer] = lockedViewer($this);
     Keys::type($viewer, 'keyring password');
     Keys::press($viewer, KeyCode::Enter);
     $viewer->tick();
     $viewer->tick();
-    // Locked from outside between the two stages.
     $this->cli->call('lock');
     runStages($viewer);
 
     expect($viewer->showsLockScreen())->toBeTrue()
         ->and(Render::text($viewer->build(), 110, 30))->toContain('It was locked again. Try once more.');
 });
+
+it('leaves nothing unlocked when the notes cannot be read', function (): void {
+    [$viewer, $data] = lockedViewer($this);
+    openScreen($viewer);
+    $data->act('notes.create', ['title' => 'One', 'summary' => 'x', 'body' => 'y']);
+    Keys::press($viewer, KeyCode::Esc);
+    $items = glob($this->home.'/projects/acme/vault.*/*');
+    expect($items)->not->toBe([]);
+    foreach (array_filter($items, is_file(...)) as $item) {
+        file_put_contents($item, 'damaged');
+    }
+
+    openScreen($viewer);
+    expect($viewer->showsLockScreen())->toBeTrue()
+        ->and(Render::text($viewer->build(), 110, 30))->toContain('The notes cannot be read:')
+        ->and($data->lockedBy)->toBeNull('its own lock is not one from outside')
+        ->and(array_column($viewer->lockScreen()->stages(), 'light'))->toBe([StageLight::Green, StageLight::Red])
+        ->and($data->unlocker->code)->toBeNull()
+        ->and(collect($this->cli->call('container.list')['containers'])->firstWhere('slug', 'acme')['locked'])->toBeTrue();
+});
+
+it('tries a wrong PIN on one security key only, for a key blocks after a few', function (string $which): void {
+    addKey(pin: true);
+    app(AddHardwareKey::class)->execute(app(Keyring::class)->records(UnlockCredentials::typed('keyring password')), 'Spare', true);
+    $viewer = screenOf($this, $which);
+    $this->key->pins = [];
+    Keys::press($viewer, KeyCode::Enter);
+    openScreen($viewer, '9999');
+
+    expect($viewer->showsLockScreen())->toBeTrue()
+        ->and(Render::text($viewer->build(), 110, 30))->toContain('Wrong PIN for the hardware key.')
+        ->and($this->key->pins)->toBe(['9999']);
+})->with(['dashboard', 'viewer']);
+
+it('locks once per idle time when another viewer keeps the space open, and says that it stays open', function (string $kind, string $slug, string $says): void {
+    $this->cli->call('container.create', ['name' => 'Open', 'kind' => 'project', 'protection' => 'none']);
+    foreach (['acme', 'open'] as $project) {
+        $this->cli->call('container.link', ['project' => $project, 'space' => 'team', 'mode' => 'read']);
+    }
+    [$project] = lockedViewer($this);
+    openScreen($project);
+    [$viewer, $data] = lockedViewer($this, $kind, $slug);
+    expect($viewer->showsLockScreen())->toBeFalse();
+
+    idleFor($viewer, 1801);
+    $before = count($data->backend->caller->sent);
+    for ($i = 0; $i < 20; $i++) {
+        $viewer->tick();
+    }
+    $locks = array_filter(array_slice($data->backend->caller->sent, $before), fn (string $line): bool => str_contains($line, '"method":"lock"'));
+    expect($locks)->toHaveCount(1)
+        ->and($viewer->showsLockScreen())->toBeFalse()
+        ->and($viewer->status()->text())->toContain($says)->not->toContain('were let go');
+})->with([
+    'the space itself' => ['space', 'team', 'Space Team stays open, because another viewer has it open too.'],
+    'a project without a password' => ['project', 'open', 'Still open, because another viewer has it open too: Team.'],
+]);
 
 it('locks an idle viewer itself, says why, and wipes the key in the service', function (): void {
     [$viewer] = lockedViewer($this, idleLockSeconds: 1800);

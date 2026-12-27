@@ -50,6 +50,9 @@ final class ViewerData extends ScreenData
     /** Why it was locked from outside this viewer (lock.changed), until the next unlock. */
     public ?string $lockedBy = null;
 
+    /** When it last locked but stayed open, because another viewer holds the same space, as a timestamp. */
+    public float $stayedOpenAt = 0.0;
+
     /** Whether the code is hidden in the header (for a shared screen). */
     public bool $codeHidden = false;
 
@@ -102,11 +105,12 @@ final class ViewerData extends ScreenData
     }
 
     /**
-     * When an AI last called on this container, as a timestamp: it keeps the viewer from locking itself.
+     * What keeps the viewer from locking itself besides a key press, as a timestamp: an AI's last call on this
+     * container, and a lock that left it open (so that it locks once per idle time, not on every tick).
      */
-    public function lastAiCall(): float
+    public function lastActivityAt(): float
     {
-        return (float) strtotime($this->calls[0]['time'] ?? '1970-01-01T00:00:00Z');
+        return max((float) strtotime($this->calls[0]['time'] ?? '1970-01-01T00:00:00Z'), $this->stayedOpenAt);
     }
 
     public function tick(): bool
