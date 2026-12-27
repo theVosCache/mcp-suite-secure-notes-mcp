@@ -5,8 +5,11 @@ declare(strict_types=1);
 use App\SecureNotes\Client\KeyringEditor;
 use App\SecureNotes\Client\ServiceCaller;
 use App\SecureNotes\Client\Unlocker;
+use App\SecureNotes\Containers\ContainerKeys;
 use App\SecureNotes\Containers\ContainerPaths;
 use App\SecureNotes\Containers\ContainerStore;
+use App\SecureNotes\Crypto\CryptoService;
+use App\SecureNotes\Crypto\Keyring\Keyring;
 use App\SecureNotes\Crypto\Unlock\UnlockCredentials;
 use App\SecureNotes\Crypto\Vault\ItemId;
 use App\SecureNotes\Data\ContainerConfig;
@@ -152,7 +155,7 @@ it('forgets the calls on every kind of lock', function (Closure $lock): void {
     }],
 ]);
 
-it('forgets the calls on a container without a password when its viewer locks or closes, or it is deleted', function (): void {
+it('forgets the calls on a container without a password when its viewer locks or closes, or everything is locked', function (): void {
     $open = function (): array {
         $viewer = $this->svc->client('viewer');
         $tui = new Unlocker($viewer);
@@ -174,9 +177,95 @@ it('forgets the calls on a container without a password when its viewer locks or
     $viewer->client->disconnect();
     expect($this->svc->state()->recent->of('project:plain'))->toBe([]);
 
-    $this->svc->state()->recent->add('project:plain', 0, 'notes.get', null, 'ok');
-    $this->cli->call('container.delete', ['kind' => 'project', 'slug' => 'plain', 'confirm' => 'Plain']);
-    expect($this->svc->state()->recent->of('project:plain'))->toBe([]);
+    [$viewer] = $open();
+    $this->cli->call('lock');
+    expect($viewer->call('tui.calls')['calls'])->toBe([]);
+});
+
+it('forgets the calls and the code when an open container without a password gets one from outside', function (): void {
+    $viewer = $this->svc->client('viewer');
+    $tui = new Unlocker($viewer);
+    $tui->open('project', 'plain');
+    $this->ai->call('session.use', ['code' => $tui->code]);
+    $this->ai->call('notes.index');
+    $this->cli->call('container.protection', ['kind' => 'project', 'slug' => 'plain', 'protection' => 'keyring']);
+
+    expect(listed($this->cli, 'plain')['locked'])->toBeTrue()
+        ->and($viewer->call('tui.calls')['calls'])->toBe([])
+        ->and($this->ai->client->error('notes.index')['code'])->toBe('code_ended')
+        ->and($this->svc->client('mcp')->client->error('session.use', ['code' => $tui->code])['code'])->toBe('code_invalid');
+});
+
+it('keeps nothing of a call on a space whose own viewer is not open', function (): void {
+    $this->cli->call('container.create', ['name' => 'Wiki', 'kind' => 'space', 'protection' => 'none']);
+    $this->cli->call('container.link', ['project' => 'acme', 'space' => 'wiki', 'mode' => 'write']);
+    $this->ai->call('session.use', ['code' => $this->tui->code]);
+    $this->ai->call('notes.create', ['space' => 'wiki', 'title' => 'Plan', 'summary' => 'x', 'body' => 'y']);
+    $this->tui->lock();
+
+    $space = $this->svc->client('viewer');
+    $space->call('tui.open', ['kind' => 'space', 'slug' => 'wiki']);
+    expect($space->call('tui.calls')['calls'])->toBe([]);
+});
+
+it('shows a call with an access token without an id, and none while the project is locked', function (): void {
+    $crypto = new CryptoService;
+    $pair = $crypto->generateKeypair();
+    $request = $this->ai->call('access.request', ['project' => 'acme', 'duration' => '1h', 'reason' => 'Read it.', 'public_key' => base64_encode($pair['public'])]);
+    $config = app(ContainerStore::class)->find('acme');
+    $keyring = app(Keyring::class)->unlock(UnlockCredentials::typed('keyring password'));
+    $key = (string) app(ContainerKeys::class)->masterKey($config, $keyring);
+    $keyring->wipe();
+    $this->svc->client('dashboard')->call('access.approve', ['id' => $request['code'], 'seals' => [$config->id => base64_encode($crypto->seal($key, $pair['public']))]]);
+    $this->ai->call('access.token');
+    $this->ai->call('session.use', ['kind' => 'project', 'slug' => 'acme']);
+    $keys = ['access_keys' => [$config->id => base64_encode($key)]];
+
+    $this->ai->call('notes.index', $keys);
+    expect($this->viewer->call('tui.calls')['calls'])->toHaveCount(1)
+        ->and($this->viewer->call('tui.calls')['calls'][0])->toMatchArray(['tool' => 'notes_index', 'binding' => null, 'outcome' => 'ok']);
+
+    $this->tui->lock();
+    $this->ai->call('notes.index', $keys);
+    expect($this->viewer->call('tui.calls')['calls'])->toBe([]);
+});
+
+it('shows a call that failed inside the service as internal, also in the call log', function (): void {
+    $note = $this->viewer->call('notes.create', ['title' => 'One', 'summary' => 'x', 'body' => 'y'])['note'];
+    $vault = app(ContainerPaths::class)->vault('acme', app(ContainerStore::class)->find('acme')->vaultGeneration);
+    file_put_contents($vault.'/'.$note['id'], 'damaged');
+    $this->ai->call('session.use', ['code' => $this->tui->code]);
+    $error = $this->ai->client->error('notes.get', ['id' => $note['id']]);
+
+    expect($error['code'])->toBe('internal')
+        ->and($this->viewer->call('tui.calls')['calls'][0]['outcome'])->toBe('internal')
+        ->and((string) file_get_contents($this->home.'/log.jsonl'))->toContain('"method":"notes.get","target":"project:acme","ok":false');
+});
+
+it('counts the items of the current vault after a protection change', function (): void {
+    $this->cli->call('notes.create', ['kind' => 'project', 'slug' => 'plain', 'title' => 'One', 'summary' => 'x', 'body' => 'y']);
+    $this->cli->call('container.protection', ['kind' => 'project', 'slug' => 'plain', 'protection' => 'keyring']);
+
+    expect(app(ContainerStore::class)->find('plain')->vaultGeneration)->toBeGreaterThan(1)
+        ->and(listed($this->cli, 'plain')['items'])->toBe(1);
+});
+
+it('sees a change another process made, and lists the rest when one folder cannot be read', function (): void {
+    $config = app(ContainerPaths::class)->config('plain');
+    listed($this->cli, 'plain');
+    exec('TZ=UTC touch -t 203001020304.05 '.escapeshellarg($config));
+    expect(listed($this->cli, 'plain')['changed_at'])->toBe('2030-01-02T03:04:05Z');
+
+    $this->cli->call('notes.create', ['kind' => 'project', 'slug' => 'plain', 'title' => 'One', 'summary' => 'x', 'body' => 'y']);
+    $vault = app(ContainerPaths::class)->vault('plain', app(ContainerStore::class)->find('plain')->vaultGeneration);
+    chmod($vault, 0000);
+    try {
+        // Root (a CI container) reads it anyway.
+        expect(listed($this->cli, 'plain')['items'])->toBe(is_readable($vault) ? 1 : 0)
+            ->and(listed($this->cli, 'acme')['items'])->toBe(0);
+    } finally {
+        chmod($vault, 0700);
+    }
 });
 
 it('gives the calls to a viewer only, and only those of the container it opened', function (): void {

@@ -9,7 +9,8 @@ use App\SecureNotes\Data\ContainerConfig;
 
 /**
  * How many items a container has and when it last changed, from file names and dates only. Never reads or decrypts an
- * item, so it works on a locked container (and tells only what is visible on the disk anyway).
+ * item, so it works on a locked container (and tells only what is visible on the disk anyway). A folder it cannot read
+ * counts as empty: one bad container must not hide the others.
  */
 final readonly class ContainerActivity
 {
@@ -25,7 +26,7 @@ final readonly class ContainerActivity
         $items = 0;
         $latest = (int) @filemtime($this->paths->config($config->slug, $config->kind));
 
-        foreach (is_dir($vault) ? (scandir($vault) ?: []) : [] as $entry) {
+        foreach (is_dir($vault) ? (@scandir($vault) ?: []) : [] as $entry) {
             if (ItemId::isValid($entry)) {
                 $items++;
                 $latest = max($latest, (int) @filemtime($vault.DIRECTORY_SEPARATOR.$entry));
