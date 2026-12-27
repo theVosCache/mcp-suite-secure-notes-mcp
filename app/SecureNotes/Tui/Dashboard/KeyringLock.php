@@ -36,6 +36,9 @@ final class KeyringLock implements Lockable
     /** Locked from the start when there is a keyring. A keyring created from the dashboard leaves it open. */
     private bool $locked;
 
+    /** Whether it had a keyring that could be read: then it can still be locked when keyring.json gets damaged. */
+    private bool $hadKeyring = false;
+
     public function __construct(private readonly DashboardData $data)
     {
         $this->locked = $data->keyring !== null;
@@ -53,8 +56,9 @@ final class KeyringLock implements Lockable
 
     public function isProtected(): bool
     {
-        // A locked dashboard stays locked when keyring.json gets damaged.
-        return $this->data->keyring !== null || ($this->locked && $this->data->keyringDamaged);
+        $this->hadKeyring = $this->hadKeyring || $this->data->keyring !== null;
+
+        return $this->data->keyring !== null || ($this->hadKeyring && $this->data->keyringDamaged);
     }
 
     public function isLocked(): bool
