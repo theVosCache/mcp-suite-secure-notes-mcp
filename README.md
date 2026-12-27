@@ -35,6 +35,32 @@ the new one. In the viewer's Overview tab you see which AI sessions use it, drop
 `h` hides the code on a shared screen. Dropping a session cuts off only that one; the code keeps working for the
 others. For access to a project without its viewer, approve an AI's access request in the dashboard.
 
+### The screens
+Every screen opens on a lock screen when there is something to unlock: type the password or a recovery key, or press Enter
+on an empty field (or Ctrl+K) for a security key. When the key wants its PIN, the lock screen asks for it. Tab and
+Shift+Tab switch tabs; Esc or Ctrl+L locks, Esc twice quits, and a screen left alone locks itself
+(`SECURENOTES_IDLE_LOCK_SECONDS`, 30 minutes by default).
+
+`securenotes dashboard`:
+
+| Tab | What | Keys |
+|---|---|---|
+| Overview | the keyring, projects and spaces, what changed last | Left/Right pick a list, `o` or Enter opens a viewer |
+| Projects, Spaces | one list each (`●` is open in a viewer) with its details | `n` new, `r` rename, `l` link, `u` unlink, `w` read/write, `d` delete, `o` or Enter opens a viewer |
+| Access, Templates, Security | AI access requests, project templates, the keyring and security keys | in the status line |
+
+`securenotes project <name>` and `securenotes space <name>`:
+
+| Tab | What | Keys |
+|---|---|---|
+| Overview | a summary, which AI sessions reach it, what AIs did in this session, and a project's info | `h`, `c`, `d` (above), PgUp/PgDn scroll the info |
+| Notes | a folder tree with a preview; `▦` is a table, `◆` waits for review | `n` note, `t` table, `e` or Enter edits, `d` deletes, `m` raw text, `f` hides the tree, `[` `]` and `w` for tables |
+| Spaces (project) | the linked spaces; their notes open inside the tab | Enter opens (and unlocks) one, Esc goes back |
+| Review (project) | what AIs wrote and you did not approve yet | `a` approve, `r` revert, `e` edit, `d` delete |
+| Notes Index | exactly what an AI reads with `notes_index` | `r` raw JSON |
+| Project info (project) | the fields of its template, and AIs' requests to change them | `e` or Enter fills in, `d` empties, `v` reads a request |
+| Settings (project) | name, template, protection and linked spaces | Enter changes, `d` unlinks a space |
+
 ## Use it from Claude Code
 
 Register the MCP server (each Claude session runs its own `securenotes mcp`; the first call starts the service):

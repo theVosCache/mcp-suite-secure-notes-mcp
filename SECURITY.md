@@ -262,7 +262,13 @@ proposed value in full before either; it is saved only if the info did not chang
 kinds only, never note text.
 
 **The TUIs** (phase 6): a container TUI asks for the password on its own lock screen, unlocks in its process and
-hands over only seals (above); what was typed is overwritten with `sodium_memzero` and the form cleared right after.
+hands over only seals (above); what was typed is overwritten with `sodium_memzero` right after. The lock screen (the TUI
+package's, 0.4.0) also asks for a security key's **PIN**, in the same process: it is handed to the key's tool for that one
+attempt, never sent to the service, and overwritten when the attempt ends, whether it worked or not. PHP makes copies
+while someone types, so this shortens how long a secret is in memory and does not promise that no copy is left. A viewer
+locks itself after the idle time (AI calls count as activity, as in the service). Its Settings tab changes the project's
+protection: it asks for the current password again and checks it in its own process. That stops someone at an open
+screen, not a program: to the service an open container is open. A viewer connection may change only what it has open.
 It shows its code at the top right while unlocked (a key hides it), lists the AI sessions that use it, and can drop
 one or make a new code. Esc locks the container in the service; quitting, a killed terminal or a closed window ends its connection, which
 locks it. The dashboard's lock is a screen lock, as in mdvrc: it checks the keyring credentials on a copy of
