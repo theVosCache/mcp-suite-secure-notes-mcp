@@ -320,8 +320,7 @@ it('asks for access, is approved in the dashboard, and then reads the locked pro
         }
     }, $this->home);
     $viewer = DashboardScreen::viewer($data, $launcher, fn (Closure $work, ?string $notice = null): mixed => $work());
-    Keys::type($viewer, 'keyring password');
-    Keys::press($viewer, KeyCode::Enter);
+    openScreen($viewer);
     Keys::press($viewer, KeyCode::Tab);
     expect(Render::text($viewer->build(), 120))->toContain($code[1]);
     Keys::type($viewer, 'a');

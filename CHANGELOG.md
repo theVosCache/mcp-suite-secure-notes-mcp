@@ -9,6 +9,9 @@ versioning.
 - Service API 3, for the screens of 0.4.0: `container.list` gives the number of items and the last change of each
   container (from file names and dates, also while it is locked; not to an AI), and `tui.calls` gives a viewer the AI
   calls on its own container (time, tool, session, outcome; in memory, gone when it locks).
+- The dashboard and the project and space viewers have mdvrc's lock screen: a box with the stages of the unlock, a hint
+  for how it opens, Ctrl+K for a security key, and the key's PIN asked on the screen.
+- A viewer locks itself after the idle time and says so; when the service locked it, it says why.
 
 ### Changed
 - The service answers API version 3 only. `securenotes self-update` replaces every part at once.

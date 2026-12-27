@@ -4,15 +4,21 @@ declare(strict_types=1);
 
 namespace App\SecureNotes\Tui\Viewer;
 
+use Closure;
+use TheVosCache\McpSuite\Tui\Lock\LockScreen;
 use TheVosCache\McpSuite\Tui\TabbedViewer;
 use TheVosCache\McpSuite\Tui\TimingLog;
 
 /**
- * The tabs of a container TUI (`securenotes project <name>`, `securenotes space <name>`), behind its lock screen.
+ * The tabs of a container TUI (`securenotes project <name>`, `securenotes space <name>`), behind its lock screen. It
+ * locks itself after the idle time; an AI call on its container counts as activity, as it does in the service.
  */
 final class ViewerScreen
 {
-    public static function viewer(ViewerData $data, ?TimingLog $timing = null): TabbedViewer
+    /**
+     * @param  Closure(Closure, ?string): mixed  $suspend  runs work on the normal terminal
+     */
+    public static function viewer(ViewerData $data, Closure $suspend, ?TimingLog $timing = null, int $idleLockSeconds = 1800): TabbedViewer
     {
         return new TabbedViewer(
             fn (): string => 'SecureNotesMcp · '.$data->kind.' '.$data->name(),
@@ -21,8 +27,10 @@ final class ViewerScreen
                 : [new OverviewTab($data), new NotesTab($data)],
             $data->message,
             $timing,
-            new ContainerGate($data),
-            rightTitle: $data->codeTitle(...),
+            new LockScreen(new ContainerLock($data, $idleLockSeconds), $data->message, $suspend, (int) config('securenotes.unlock_pause_ms') / 1000),
+            $idleLockSeconds,
+            $data->lastAiCall(...),
+            $data->codeTitle(...),
         );
     }
 }

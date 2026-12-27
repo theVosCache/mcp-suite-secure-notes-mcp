@@ -72,14 +72,11 @@ it('starts locked with a keyring, opens with its password, and holds nothing', f
     [$viewer] = dashboard($this);
 
     expect($viewer->showsLockScreen())->toBeTrue();
-    Keys::type($viewer, 'wrong password');
-    Keys::press($viewer, KeyCode::Enter);
+    openScreen($viewer, 'wrong password');
     expect($viewer->showsLockScreen())->toBeTrue()
-        ->and(Render::text($viewer->build()))->toContain('did not open');
+        ->and(Render::text($viewer->build()))->toContain('Wrong password or recovery key.');
 
-    Keys::type($viewer, 'keyring password');
-    Keys::press($viewer, KeyCode::Enter);
-    $viewer->tick();
+    openScreen($viewer);
     expect($viewer->showsLockScreen())->toBeFalse()
         ->and(Render::text($viewer->build(), 110))->toContain('acme')->toContain('locked')
         ->and(collect($this->cli->call('container.list')['containers'])->firstWhere('slug', 'acme')['locked'])->toBeTrue();

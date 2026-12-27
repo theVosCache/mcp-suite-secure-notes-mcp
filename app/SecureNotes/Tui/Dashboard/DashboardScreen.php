@@ -6,6 +6,7 @@ namespace App\SecureNotes\Tui\Dashboard;
 
 use App\SecureNotes\Tui\Launch\Launcher;
 use Closure;
+use TheVosCache\McpSuite\Tui\Lock\LockScreen;
 use TheVosCache\McpSuite\Tui\TabbedViewer;
 use TheVosCache\McpSuite\Tui\TimingLog;
 
@@ -26,7 +27,7 @@ final class DashboardScreen
             fn (): array => [new ContainersTab($data, $launcher, $suspend), new AccessTab($data), new TemplatesTab($data), new SecurityTab($data)],
             $data->message,
             $timing,
-            new KeyringGate($data),
+            new LockScreen(new KeyringLock($data), $data->message, $suspend, (int) config('securenotes.unlock_pause_ms') / 1000),
             $idleLockSeconds,
         );
     }
