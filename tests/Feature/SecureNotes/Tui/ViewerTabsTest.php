@@ -619,6 +619,18 @@ it('closes the table editor when its note is deleted', function (): void {
     expect($viewer->activeTab()->isEditing())->toBeFalse()->and($data->message->text())->toContain('The note is no longer there.');
 });
 
+it('selects another AI session when the selected last one leaves', function (): void {
+    [$viewer, $data] = openTab($this, OVERVIEW);
+    $ais = array_map(fn (int $number): RecordingCaller => aiOf($this, $data), range(1, 12));
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Down, 11);
+    $before = substr_count(Render::text($viewer->build(), 80, 24), 'claude-code ');
+    end($ais)->client->disconnect();
+    $viewer->tick();
+    $text = Render::text($viewer->build(), 80, 24);
+    expect($data->sessions)->toHaveCount(11)->and($text)->toContain('▸ claude-code')->and(substr_count($text, 'claude-code '))->toBe($before);
+});
+
 it('counts the access tokens on a small Overview when they do not fit', function (): void {
     [$viewer, $data] = openTab($this, OVERVIEW);
     foreach (range(1, 8) as $number) {
