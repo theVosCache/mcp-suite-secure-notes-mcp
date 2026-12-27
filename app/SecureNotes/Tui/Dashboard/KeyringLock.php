@@ -98,6 +98,7 @@ final class KeyringLock implements Lockable
                 new UnlockStep($second, function (): string {
                     $this->data->reload();
                     $this->data->tick();
+                    throw_if($this->data->problem !== null, UnlockFailed::class, 'The projects and spaces cannot be read: '.$this->data->problem);
 
                     return $this->count(count($this->data->projects()), 'project').', '.$this->count(count($this->data->spaces()), 'space');
                 }),

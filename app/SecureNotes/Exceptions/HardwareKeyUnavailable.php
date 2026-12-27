@@ -11,6 +11,14 @@ use RuntimeException;
  */
 class HardwareKeyUnavailable extends RuntimeException
 {
+    /**
+     * @param  bool  $pinRefused  the key refused the PIN: the same PIN must not be tried again, a key allows only a few
+     */
+    public function __construct(string $message, public readonly bool $pinRefused = false)
+    {
+        parent::__construct($message);
+    }
+
     public static function toolsMissing(string $tools): self
     {
         return new self("Hardware keys need libfido2 ({$tools} not found). Install it with: brew install libfido2");
@@ -33,12 +41,12 @@ class HardwareKeyUnavailable extends RuntimeException
 
     public static function wrongPin(): self
     {
-        return new self('Wrong PIN for the hardware key. Try again.');
+        return new self('Wrong PIN for the hardware key. Try again.', true);
     }
 
     public static function pinBlocked(): self
     {
-        return new self('The key has blocked its PIN after too many wrong tries. Unplug it, plug it in again and retry; if it stays blocked it has to be reset.');
+        return new self('The key has blocked its PIN after too many wrong tries. Unplug it, plug it in again and retry; if it stays blocked it has to be reset.', true);
     }
 
     public static function failed(string $detail = ''): self

@@ -30,7 +30,7 @@ final class UnlockService
     /**
      * Try the offered credentials against every stored method. Methods that need no hardware go
      * first, so a typed password or recovery key never makes the user wait for a touch it does
-     * not need.
+     * not need. Once a key refuses the PIN, no other record that wants it is tried: a key allows only a few wrong PINs.
      *
      * @throws InvalidCredentials
      * @throws HardwareKeyUnavailable when a key was needed but could not be used and nothing else worked
@@ -59,11 +59,14 @@ final class UnlockService
             if ($type === null || ! isset($this->methods[$type->value])) {
                 continue;
             }
+            if ($hardwareError?->pinRefused && ($record['uv'] ?? false)) {
+                continue;
+            }
 
             try {
                 $masterKey = $this->methods[$type->value]->unwrap($record, $credentials, $encryption->kdf);
             } catch (HardwareKeyUnavailable $exception) {
-                $hardwareError = $exception;
+                $hardwareError = $hardwareError?->pinRefused ? $hardwareError : $exception;
 
                 continue;
             }

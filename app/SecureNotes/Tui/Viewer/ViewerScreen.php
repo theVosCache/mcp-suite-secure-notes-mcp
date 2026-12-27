@@ -29,7 +29,7 @@ final class ViewerScreen
             $timing,
             new LockScreen(new ContainerLock($data, $idleLockSeconds), $data->message, $suspend, (int) config('securenotes.unlock_pause_ms') / 1000),
             $idleLockSeconds,
-            $data->lastAiCall(...),
+            $data->lastActivityAt(...),
             $data->codeTitle(...),
         );
     }
