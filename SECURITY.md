@@ -270,7 +270,8 @@ locks itself after the idle time (AI calls count as activity, as in the service)
 protection: it asks for the current password again and checks it in its own process. That stops someone at an open
 screen, not a program: to the service an open container is open. A viewer connection may change only what it has open.
 It shows its code at the top right while unlocked (a key hides it), lists the AI sessions that use it, and can drop
-one or make a new code. Esc locks the container in the service; quitting, a killed terminal or a closed window ends its connection, which
+one or make a new code. Esc locks the container in the service (a space another viewer holds
+too stays open and readable in this viewer, without a code, until the last viewer that holds it locks or closes); quitting, a killed terminal or a closed window ends its connection, which
 locks it. The dashboard's lock is a screen lock, as in mdvrc: it checks the keyring credentials on a copy of
 `keyring.json` (unlocked and wiped at once) and holds nothing. Opening a container TUI from the dashboard starts a new
 process (`securenotes <kind> <slug>`, with the home folder on its command line, no secrets).

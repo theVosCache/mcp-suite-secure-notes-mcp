@@ -39,7 +39,8 @@ others. For access to a project without its viewer, approve an AI's access reque
 Every screen opens on a lock screen when there is something to unlock: type the password or a recovery key, or press Enter
 on an empty field (or Ctrl+K) for a security key. When the key wants its PIN, the lock screen asks for it. Tab and
 Shift+Tab switch tabs; Esc or Ctrl+L locks, Esc twice quits, and a screen left alone locks itself
-(`SECURENOTES_IDLE_LOCK_SECONDS`, 30 minutes by default).
+(`SECURENOTES_IDLE_LOCK_SECONDS`, 30 minutes by default). A space that a project's viewer also has open
+stays open on your screen; only its code ends.
 
 `securenotes dashboard`:
 
