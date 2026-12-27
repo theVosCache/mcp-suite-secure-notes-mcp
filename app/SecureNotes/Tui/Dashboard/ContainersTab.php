@@ -135,28 +135,31 @@ final class ContainersTab extends ListTab
     }
 
     /**
+     * Links the selected project or space to one of the other kind, by its slug; the form names the ones there are.
+     *
      * @param  array<string, mixed>|null  $c
      */
     private function link(?array $c): void
     {
-        $named = fn (array $containers): array => array_combine(
-            array_column($containers, 'slug'),
-            array_map(fn (array $container): string => "{$container['name']} ({$container['slug']})", $containers),
-        );
-        $projects = $named($this->dashboard->projects());
-        $spaces = $named($this->dashboard->spaces());
-        if ($projects === [] || $spaces === []) {
-            $this->dashboard->message->set('A link needs a project and a space: make the '.($projects === [] ? 'project' : 'space').' first.', true);
+        $other = $this->kind === ContainerKind::Space ? 'project' : 'space';
+        $slugs = array_column($other === 'project' ? $this->dashboard->projects() : $this->dashboard->spaces(), 'slug');
+        if ($c === null || $slugs === []) {
+            $this->dashboard->message->set('A link needs a project and a space: make the '.($c === null ? $this->kind->value : $other).' first.', true);
 
             return;
         }
-        $slug = $c === null ? null : (string) $c['slug'];
         $this->openForm(
-            (new Form('Link a space to a project', 'Read only by default.'))
-                ->choice('project', 'Project', $projects, $this->kind === ContainerKind::Project ? $slug : null)
-                ->choice('space', 'Space', $spaces, $this->kind === ContainerKind::Space ? $slug : null)
+            (new Form(
+                $other === 'space' ? "Link a space to {$c['name']} ({$c['slug']})" : "Link {$c['name']} ({$c['slug']}) to a project",
+                "Read only by default. Every {$other}: ".implode(', ', $slugs).'.',
+            ))
+                ->text('other', ucfirst($other).' slug', count($slugs) === 1 ? $slugs[0] : '')
                 ->choice('mode', 'Mode', ['read' => 'read only', 'write' => 'read and write']),
-            fn (Form $form): bool => $this->change('container.link', ['project' => $form->value('project'), 'space' => $form->value('space'), 'mode' => $form->value('mode')], 'Linked.'),
+            fn (Form $form): bool => $this->change('container.link', [
+                $this->kind->value => $c['slug'],
+                $other => trim($form->value('other')),
+                'mode' => $form->value('mode'),
+            ], 'Linked.'),
         );
     }
 
