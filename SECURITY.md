@@ -326,7 +326,7 @@ Decision 9: mdvrc's model, with the keys sent per call.
   gives the viewer's code (decision 11 of the viewer code rework). What an AI
   writes through the project is unreviewed and checked, as always; the project's own notes and info are never written
   with a token. The call log marks such calls with the token's id; the keys are never logged.
-- **Ending.** At its end time, when the user revokes it in the dashboard, or when the MCP connection goes away, the
+- **Ending.** At its end time, when the user revokes it in the dashboard, when the project's protection changes, or when the MCP connection goes away, the
   token is dropped and calls with its keys are refused; the MCP process wipes its keys when a call is refused that way
   and when it exits.
 
