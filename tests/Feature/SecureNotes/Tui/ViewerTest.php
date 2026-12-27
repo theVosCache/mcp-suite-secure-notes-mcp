@@ -39,14 +39,12 @@ function viewerOf(object $test, string $kind, string $slug): array
     }));
     $data->open();
 
-    return [ViewerScreen::viewer($data), $data, $backend];
+    return [ViewerScreen::viewer($data, fn (Closure $work, ?string $notice = null): mixed => $work()), $data, $backend];
 }
 
 function unlockScreen(TabbedViewer $viewer, string $password = 'keyring password'): void
 {
-    Keys::type($viewer, $password);
-    Keys::press($viewer, KeyCode::Enter);
-    $viewer->tick();
+    openScreen($viewer, $password);
 }
 
 function containerLocked(object $test, string $slug): bool
@@ -58,7 +56,7 @@ it('opens on its lock screen, unlocks through the handover, and keeps no secret 
     [$viewer, $data, $backend] = viewerOf($this, 'project', 'acme');
 
     expect($viewer->showsLockScreen())->toBeTrue()
-        ->and(Render::text($viewer->build()))->toContain('Unlock project Acme');
+        ->and(Render::text($viewer->build()))->toContain('Project Acme is locked');
 
     unlockScreen($viewer);
 

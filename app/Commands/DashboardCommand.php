@@ -8,7 +8,6 @@ use App\SecureNotes\Tui\ApiBackend;
 use App\SecureNotes\Tui\Dashboard\DashboardData;
 use App\SecureNotes\Tui\Dashboard\DashboardScreen;
 use App\SecureNotes\Tui\Launch\Launcher;
-use Closure;
 use Illuminate\Console\Command;
 use TheVosCache\McpSuite\Common\Home\HomeFolder;
 use TheVosCache\McpSuite\Service\Server\ServiceDefinition;
@@ -32,8 +31,7 @@ final class DashboardCommand extends Command
         TimingLog::defaults('SECURENOTES', $home->path);
         $data = new DashboardData(new ApiBackend($definition->client(['client' => 'dashboard', 'name' => 'securenotes dashboard'])));
         $runner = new TerminalRunner;
-        $suspend = fn (Closure $work, ?string $notice = null): int => (int) $runner->suspend(fn (): int => (int) $work(), $notice);
-        DashboardScreen::viewer($data, Launcher::make(), $suspend, TimingLog::fromEnvironment(), (int) config('securenotes.idle_lock_seconds'))->run($runner);
+        DashboardScreen::viewer($data, Launcher::make(), $runner->suspend(...), TimingLog::fromEnvironment(), (int) config('securenotes.idle_lock_seconds'))->run($runner);
 
         return self::SUCCESS;
     }

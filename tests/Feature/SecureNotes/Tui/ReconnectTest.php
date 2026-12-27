@@ -5,10 +5,9 @@ declare(strict_types=1);
 use App\SecureNotes\Tui\ApiBackend;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
-use PhpTui\Term\KeyCode;
 use Tests\Support\Processes as Tool;
 use TheVosCache\McpSuite\Tui\Notifier;
-use TheVosCache\McpSuite\Tui\Testing\Keys;
+use TheVosCache\McpSuite\Tui\Testing\Render;
 
 it('hides what it showed and opens the container again when the service restarts under it', function (): void {
     $service = Tool::serve($this->home);
@@ -16,9 +15,8 @@ it('hides what it showed and opens the container again when the service restarts
     Tool::cli($this->home, ['project:create', 'Acme']);
     $data = new ViewerData(new ApiBackend(Tool::client($this->home, 'viewer')), 'project', 'acme', notifier: new Notifier(fn (string $out) => null));
     $data->open();
-    $viewer = ViewerScreen::viewer($data);
-    Keys::type($viewer, 'keyring password');
-    Keys::press($viewer, KeyCode::Enter);
+    $viewer = ViewerScreen::viewer($data, fn (Closure $work, ?string $notice = null): mixed => $work());
+    openScreen($viewer);
     $data->act('notes.create', ['title' => 'Secret plan', 'summary' => 'x', 'body' => 'y']);
     $viewer->tick();
     expect($data->isLocked())->toBeFalse()->and($data->index['project']['notes'])->toHaveCount(1);
@@ -35,5 +33,6 @@ it('hides what it showed and opens the container again when the service restarts
     expect($data->isLocked())->toBeTrue()
         ->and($data->index)->toBe([])
         ->and($viewer->showsLockScreen())->toBeTrue()
+        ->and(Render::text($viewer->build()))->toContain('The service stopped or restarted, and wiped every key.')
         ->and(collect(Tool::client($this->home)->call('container.list')['containers'])->firstWhere('slug', 'acme')['tui'])->toBeTrue();
 });

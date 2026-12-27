@@ -41,10 +41,27 @@ final class ViewerData extends ScreenData
     /** @var list<array{id: string, client: string, since: string, last_call: string}> the AI sessions that use this viewer's code (tui.ai.list) */
     public array $sessions = [];
 
+    /** @var list<array{time: string, tool: string, binding: string|null, outcome: string}> the AI calls on this container (tui.calls), newest first */
+    public array $calls = [];
+
+    /** @var array<string, mixed>|null the plain keyring.json (wrapped keys only), for the lock screen of a keyring container */
+    public ?array $keyring = null;
+
+    /** Why it was locked from outside this viewer (lock.changed), until the next unlock. */
+    public ?string $lockedBy = null;
+
+    /** When it last locked but stayed open, because another viewer holds the same space, as a timestamp. */
+    public float $stayedOpenAt = 0.0;
+
     /** Whether the code is hidden in the header (for a shared screen). */
     public bool $codeHidden = false;
 
+    /** How often the AI's calls are read again: reading a note is a call too, and sends no event. */
+    private const float CALLS_EVERY_SECONDS = 5.0;
+
     private float $lastActivity = 0.0;
+
+    private float $callsReadAt = 0.0;
 
     public function __construct(Backend $backend, public readonly string $kind, public readonly string $slug, StatusMessage $message = new StatusMessage, private readonly Notifier $notifier = new Notifier)
     {
@@ -66,6 +83,43 @@ final class ViewerData extends ScreenData
         return (string) ($this->opened['container']['name'] ?? $this->slug);
     }
 
+    /** "Project Acme", as the lock screen names it. */
+    public function title(): string
+    {
+        return ucfirst($this->kind).' '.$this->name();
+    }
+
+    public function protection(): string
+    {
+        return (string) ($this->opened['container']['config']['protection'] ?? 'none');
+    }
+
+    /**
+     * The container's own notes, as the index gives them.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function notes(): array
+    {
+        return $this->index[$this->kind]['notes'] ?? [];
+    }
+
+    /**
+     * What keeps the viewer from locking itself besides a key press, as a timestamp: an AI's last call on this
+     * container, and a lock that left it open (so that it locks once per idle time, not on every tick).
+     */
+    public function lastActivityAt(): float
+    {
+        return max((float) strtotime($this->calls[0]['time'] ?? '1970-01-01T00:00:00Z'), $this->stayedOpenAt);
+    }
+
+    public function tick(): bool
+    {
+        $loaded = parent::tick();
+
+        return $this->readCalls() || $loaded;
+    }
+
     public function isProject(): bool
     {
         return $this->kind === 'project';
@@ -73,7 +127,7 @@ final class ViewerData extends ScreenData
 
     public function isEncrypted(): bool
     {
-        return ($this->opened['container']['config']['protection'] ?? 'none') !== 'none';
+        return $this->protection() !== 'none';
     }
 
     public function isLocked(): bool
@@ -152,12 +206,17 @@ final class ViewerData extends ScreenData
                 $this->review = [];
                 $this->info = [];
                 $this->sessions = [];
+                $this->calls = [];
+                $this->lockedBy = 'connection';
                 // A new service run knows nothing of the old code.
                 $this->unlocker->forgetCode();
                 $this->message->set('The connection to the service was lost; opening it again.', true);
             }
             $data = (array) ($event['data'] ?? []);
             $ours = ($data['kind'] ?? null) === $this->kind && ($data['slug'] ?? null) === $this->slug;
+            if ($ours && $event['event'] === 'lock.changed') {
+                $this->lockedBy = ($data['locked'] ?? false) ? (string) ($data['why'] ?? '') : null;
+            }
             if ($ours && $event['event'] === 'info.requested') {
                 $this->message->set('An AI asks to change the project info: see the Project info tab (a approves, r denies).');
             }
@@ -190,15 +249,45 @@ final class ViewerData extends ScreenData
             $this->info = [];
             $this->infoRequests = [];
             $this->sessions = [];
+            $this->calls = [];
+            $this->keyring = $this->protection() === 'keyring' ? $this->backend->call('keyring.get')['keyring'] : null;
 
             return;
         }
+        $this->callsReadAt = microtime(true);
         $this->sessions = $this->backend->call('tui.ai.list')['sessions'];
+        $this->calls = $this->backend->call('tui.calls')['calls'];
         $this->index = $this->backend->call('notes.index');
         if ($this->isProject()) {
             $this->review = $this->backend->call('review.list')['notes'];
             $this->info = $this->backend->call('project_info.get');
             $this->infoRequests = $this->backend->call('project_info.requests')['requests'];
         }
+    }
+
+    /**
+     * Reads the AI sessions and their calls again every few seconds while it is open.
+     */
+    private function readCalls(): bool
+    {
+        if ($this->isLocked() || $this->dirty || microtime(true) - $this->callsReadAt < self::CALLS_EVERY_SECONDS) {
+            return false;
+        }
+        $this->callsReadAt = microtime(true);
+        try {
+            $sessions = $this->backend->call('tui.ai.list')['sessions'];
+            $calls = $this->backend->call('tui.calls')['calls'];
+        } catch (Throwable) {
+            // The next event or load says what is wrong.
+            return false;
+        }
+        if ($sessions === $this->sessions && $calls === $this->calls) {
+            return false;
+        }
+        $this->sessions = $sessions;
+        $this->calls = $calls;
+        $this->version++;
+
+        return true;
     }
 }

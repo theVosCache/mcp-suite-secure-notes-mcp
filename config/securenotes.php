@@ -15,4 +15,7 @@ return [
     // (decision 12); 0 is off.
     'idle_lock_seconds' => (int) env('SECURENOTES_IDLE_LOCK_SECONDS', 1800),
 
+    // How long the finished stages of an unlock stay on the lock screen, in milliseconds (0 in tests).
+    'unlock_pause_ms' => (int) env('SECURENOTES_UNLOCK_PAUSE_MS', 500),
+
 ];

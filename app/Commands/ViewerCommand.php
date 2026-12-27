@@ -42,7 +42,8 @@ abstract class ViewerCommand extends Command
 
             return self::FAILURE;
         }
-        ViewerScreen::viewer($data, TimingLog::fromEnvironment())->run(new TerminalRunner);
+        $runner = new TerminalRunner;
+        ViewerScreen::viewer($data, $runner->suspend(...), TimingLog::fromEnvironment(), (int) config('securenotes.idle_lock_seconds'))->run($runner);
         $this->line("Closed {$this->kind()} {$slug}; the service locked it (a space another open TUI holds stays unlocked).");
 
         return self::SUCCESS;
