@@ -349,7 +349,8 @@ final class TableEditor
         $before = $this->source->table();
         try {
             $change();
-            $this->keepCursor($before);
+            // The user's own change: the cursor stays where it is, also when its row says something else now.
+            $this->keepCursorInside();
 
             return true;
         } catch (ServiceError $error) {
@@ -373,7 +374,7 @@ final class TableEditor
     }
 
     /**
-     * Keeps the cursor on its row and column after the table changed, wherever they are now; when they are gone, on
+     * Keeps the cursor on its row and column after someone else changed the table, wherever they are now; when they are gone, on
      * what took their place.
      */
     private function keepCursor(Table $before): void
@@ -385,8 +386,15 @@ final class TableEditor
             $now = $this->source->findRow($row);
             $this->row = $now ?? $this->row;
         }
+        $this->column = $column === false ? $this->column : $column;
+        $this->keepCursorInside();
+    }
+
+    private function keepCursorInside(): void
+    {
+        $table = $this->source->table();
         $this->row = max(0, min($this->row, count($table->rows) - 1));
-        $this->column = max(0, min($column === false ? $this->column : $column, count($table->columns) - 1));
+        $this->column = max(0, min($this->column, count($table->columns) - 1));
     }
 
     /**

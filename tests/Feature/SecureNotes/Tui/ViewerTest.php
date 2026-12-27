@@ -127,6 +127,7 @@ it('writes a note in the TUI, reviewed at once, and approves what an AI wrote', 
     expect(Render::text($viewer->build(), 110, 30))->toContain('◆')->toContain('Review (1)');
 
     Keys::press($viewer, KeyCode::Tab, 2);
+    looked($viewer);
     Keys::type($viewer, 'a');
     $viewer->tick();
     expect($data->review)->toBe([])

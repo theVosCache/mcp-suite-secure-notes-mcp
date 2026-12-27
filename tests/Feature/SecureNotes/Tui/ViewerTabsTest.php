@@ -6,7 +6,6 @@ use App\SecureNotes\Client\KeyringEditor;
 use App\SecureNotes\Client\OwnRecords;
 use App\SecureNotes\Crypto\CryptoService;
 use App\SecureNotes\Server\ServiceState;
-use App\SecureNotes\Tui\Viewer\ReviewTab;
 use App\SecureNotes\Tui\Viewer\TableEditor;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
@@ -284,6 +283,7 @@ it('approves, reverts after asking, edits and so approves, and deletes after ask
     $write = function (string $title) use ($ai, $viewer): void {
         $ai->call('notes.create', ['title' => $title, 'summary' => 'x', 'body' => "from the AI: {$title}"]);
         $viewer->tick();
+        looked($viewer);
     };
     $paths = fn (): array => array_column($data->notes(), 'path');
 
@@ -324,6 +324,7 @@ it('approves, reverts after asking, edits and so approves, and deletes after ask
     $ai->call('notes.delete', ['id' => $data->notes()[0]['id']]);
     $viewer->tick();
     expect(flat($viewer))->toContain('Project · delete requested · Approve')->toContain('Approving deletes this note');
+    looked($viewer);
     Keys::type($viewer, 'a');
     $viewer->tick();
     expect($data->message->text())->toBe("Deleted 'Approve'.")->and($paths())->toBe(['Edit']);
@@ -493,12 +494,6 @@ it('keeps the full-screen view of an AI\'s request on the Project info tab', fun
     expect($data->infoRequests)->toBe([])->and(collect($data->info['fields'])->firstWhere('key', 'company')['value'] ?? '')->toBe('');
 });
 
-/** As if what is on the Review tab has been there for a while. */
-function looked(TabbedViewer $viewer): void
-{
-    (new ReflectionProperty(ReviewTab::class, 'changedAt'))->setValue($viewer->activeTab()->tab, 0.0);
-}
-
 it('keeps the selected note in Review when an AI adds one above it', function (): void {
     [$viewer, $data] = openTab($this, REVIEW);
     $ai = aiOf($this, $data);
@@ -535,7 +530,7 @@ it('does not approve or revert a version that was not on screen', function (stri
 
     // Only just on screen: the key is not taken yet.
     Keys::type($viewer, $key);
-    expect($data->message->text())->toContain('This just changed: look at it first')->and($viewer->activeTab()->isEditing())->toBeFalse();
+    expect($data->message->text())->toContain('This only just came on screen: look at it first')->and($viewer->activeTab()->isEditing())->toBeFalse();
     looked($viewer);
     $confirm();
     $viewer->tick();
@@ -563,11 +558,75 @@ it('goes on to the next note at once after the user decided', function (): void 
         $ai->call('notes.create', ['title' => $title, 'summary' => 'x', 'body' => $title.' text']);
     }
     $viewer->tick();
-    foreach (range(1, 3) as $time) {
+    looked($viewer);
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+    expect($data->review)->toHaveCount(2);
+
+    // A second press at once is not for the note that only just came up; r and d ask first, so they are taken.
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+    expect($data->review)->toHaveCount(2)->and($data->message->text())->toContain('only just came on screen');
+    Keys::type($viewer, 'r');
+    expect($viewer->activeTab()->isEditing())->toBeTrue();
+    Keys::press($viewer, KeyCode::Esc);
+    foreach (range(1, 2) as $time) {
+        looked($viewer);
         Keys::type($viewer, 'a');
         $viewer->tick();
     }
     expect($data->review)->toBe([]);
+});
+
+it('does not approve the first note of an empty list the moment it arrives', function (): void {
+    [$viewer, $data] = openTab($this, REVIEW);
+    $viewer->tick();
+    aiOf($this, $data)->call('notes.create', ['title' => 'One', 'summary' => 'x', 'body' => 'y']);
+    $viewer->tick();
+    Keys::type($viewer, 'a');
+    $viewer->tick();
+    expect($data->review)->toHaveCount(1);
+});
+
+it('keeps the cursor in its row after the user\'s own change, also between rows that are the same', function (): void {
+    [$viewer, $data] = openTab($this, INFO);
+    Keys::press($viewer, KeyCode::Down, 3);
+    Keys::type($viewer, 'e');
+    Keys::type($viewer, 'aa');
+    Keys::press($viewer, KeyCode::Up);
+    foreach (['Ada', '42'] as $text) {
+        Keys::press($viewer, KeyCode::Enter);
+        Keys::type($viewer, $text);
+        Keys::press($viewer, KeyCode::Enter);
+        $viewer->tick();
+        Keys::press($viewer, KeyCode::Right);
+    }
+    expect(collect($data->info['fields'])->firstWhere('key', 'contacts')['value']['rows'])->toBe([['Name' => 'Ada', 'id' => '42'], ['Name' => '', 'id' => '']]);
+});
+
+it('closes the table editor when its note is deleted', function (): void {
+    [$viewer, $data] = openTab($this, REVIEW);
+    $ai = aiOf($this, $data);
+    $note = $ai->call('notes.create', ['format' => 'table', 'title' => 'Systems', 'summary' => 'x', 'columns' => ['Name'], 'rows' => [['Name' => 'one']]])['note'];
+    $viewer->tick();
+    looked($viewer);
+    Keys::type($viewer, 'e');
+    expect($viewer->activeTab()->isEditing())->toBeTrue();
+    $ai->call('notes.delete', ['id' => $note['id']]);
+    $editor = (fn (): ?TableEditor => $this->tableEditor)->bindTo($viewer->activeTab()->tab, get_parent_class($viewer->activeTab()->tab))();
+    (new ReflectionProperty(TableEditor::class, 'checkedAt'))->setValue($editor, 0.0);
+    $viewer->tick();
+    expect($viewer->activeTab()->isEditing())->toBeFalse()->and($data->message->text())->toContain('The note is no longer there.');
+});
+
+it('counts the access tokens on a small Overview when they do not fit', function (): void {
+    [$viewer, $data] = openTab($this, OVERVIEW);
+    foreach (range(1, 8) as $number) {
+        aiOf($this, $data);
+    }
+    $viewer->tick();
+    $data->tokens = [['client' => 'codex', 'until' => '2026-12-28T10:00:00Z'], ['client' => 'codex', 'until' => '2026-12-28T11:00:00Z']];
+    expect(Render::text($viewer->build(), 80, 24))->toContain('8 AI sessions · 2 access tokens')->toContain('▸ claude-code');
 });
 
 it('draws no control characters from what an AI wrote, on any tab', function (): void {
