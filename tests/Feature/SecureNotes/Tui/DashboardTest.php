@@ -109,9 +109,9 @@ it('makes a project and links a space, through forms', function (): void {
     expect(collect($data->containers)->pluck('slug')->all())->toContain('docs', 'team');
 
     Keys::press($viewer, KeyCode::BackTab);
-    // The selected project (docs) is chosen, and the only space.
+    // It is about the selected project (docs), and the only space is filled in.
     Keys::type($viewer, 'l');
-    expect(Render::text($viewer->build(), 120))->toContain('Docs (docs)')->toContain('Team (team)');
+    expect(Render::text($viewer->build(), 120))->toContain('Link a space to Docs (docs)')->toContain('Every space: team.');
     $submit();
     $viewer->tick();
 
@@ -177,15 +177,88 @@ it('notices a viewer that opens or closes, which sends no event', function (): v
     expect($later())->toContain('Open in a viewer now: 0')->not->toContain('● Acme');
 });
 
-it('says that a damaged keyring cannot be read, and does not offer to make one', function (): void {
-    file_put_contents(app(ContainerPaths::class)->keyring(), '{ broken');
+it('links the selected one, also when its slug is a number, from both tabs', function (int $tabs, string $other, array $link): void {
+    foreach ([['2024', 'project'], ['2025', 'project'], ['7', 'space'], ['8', 'space']] as [$name, $kind]) {
+        $this->cli->call('container.create', ['name' => $name, 'kind' => $kind, 'protection' => 'none']);
+    }
+    [$viewer, $data] = dashboard($this);
+    Keys::press($viewer, KeyCode::Tab, $tabs);
+    Keys::press($viewer, KeyCode::Down);
+    Keys::type($viewer, 'l');
+    Keys::type($viewer, $other);
+    $viewer->handle(CharKeyEvent::new('s', KeyModifiers::CONTROL));
+    $viewer->tick();
+
+    expect(collect($data->spaces())->mapWithKeys(fn (array $space): array => ["s{$space['slug']}" => array_column($space['links'], 'project')])->all())->toBe($link);
+})->with([
+    'projects' => [1, '7', ['s7' => ['2025'], 's8' => []]],
+    'spaces' => [2, '2024', ['s7' => [], 's8' => ['2024']]],
+]);
+
+it('asks before it denies a request, and denies the one it asked about', function (): void {
+    (new KeyringEditor($this->cli))->create('keyring password');
+    foreach (['One', 'Two'] as $name) {
+        $this->cli->call('container.create', ['name' => $name, 'kind' => 'project', 'protection' => 'keyring']);
+    }
+    $ask = function (string $project): object {
+        $ai = $this->svc->client('mcp', 'claude-code');
+        $ai->call('access.request', ['project' => $project, 'duration' => '1h', 'reason' => 'x', 'public_key' => base64_encode((new CryptoService)->generateKeypair()['public'])]);
+
+        return $ai;
+    };
+    $first = $ask('one');
+    $ask('two');
+    [$viewer, $data] = dashboard($this);
+    openScreen($viewer);
+    Keys::press($viewer, KeyCode::Tab, 3);
+    Keys::type($viewer, 'd');
+    expect(Render::text($viewer->build(), 120))->toContain('the access to one?');
+
+    // The first one goes while the question is open: the second is not denied in its place.
+    $first->client->disconnect();
+    $data->reload();
+    $viewer->tick();
+    Keys::press($viewer, KeyCode::Right);
+    Keys::press($viewer, KeyCode::Enter);
+    $viewer->tick();
+    expect(array_column($data->access['requests'], 'project'))->toBe(['two']);
+
+    Keys::type($viewer, 'd');
+    Keys::press($viewer, KeyCode::Right);
+    Keys::press($viewer, KeyCode::Enter);
+    $viewer->tick();
+    expect($data->access['requests'])->toBe([]);
+});
+
+it('stays locked when keyring.json gets damaged, and opens again when it is back', function (): void {
+    (new KeyringEditor($this->cli))->create('keyring password');
+    $path = app(ContainerPaths::class)->keyring();
+    $good = (string) file_get_contents($path);
+    [$viewer, $data] = dashboard($this);
+    file_put_contents($path, '{"version":1}');
+    $data->reload();
+    $viewer->tick();
+    expect($viewer->showsLockScreen())->toBeTrue();
+    openScreen($viewer);
+    expect($viewer->showsLockScreen())->toBeTrue()
+        ->and(Render::text($viewer->build(), 120))->toContain('keyring.json cannot be read.');
+
+    file_put_contents($path, $good);
+    $data->reload();
+    $viewer->tick();
+    openScreen($viewer);
+    expect($viewer->showsLockScreen())->toBeFalse();
+});
+
+it('says that a damaged keyring cannot be read, and does not offer to make one', function (string $contents): void {
+    file_put_contents(app(ContainerPaths::class)->keyring(), $contents);
     [$viewer] = dashboard($this);
     expect(Render::text($viewer->build(), 120, 34))->toContain('Keyring: keyring.json cannot be read.')->not->toContain('none yet. Create it');
 
     Keys::press($viewer, KeyCode::BackTab);
     Keys::type($viewer, 'c');
     expect(Render::text($viewer->build(), 120, 34))->toContain('Put back a copy of the file from a backup.')->not->toContain('Make the keyring');
-});
+})->with(['{ broken', '[]', '{"version":1}']);
 
 it('keeps the selected project when it moves in Recent activity', function (): void {
     foreach (['Alpha' => '-1 hour', 'Beta' => '-2 hours'] as $name => $when) {
