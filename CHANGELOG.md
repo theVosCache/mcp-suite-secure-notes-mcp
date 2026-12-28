@@ -54,13 +54,14 @@ versioning.
 - A wrong PIN is tried on one security key only, also when more keys are set up: a key allows only a few wrong PINs.
 - An unlock fails, and locks again, when the notes cannot be read; before, the viewer opened without notes.
 - The TUI package is 0.5.0, which has the lock screen; the common package is 0.3.0 and the service package 0.4.1.
-- `securenotes serve` and `securenotes stop` are now `serve:start` and `serve:stop`, as in the other tools.
+- `securenotes serve` and `securenotes stop` are now `serve:start` and `serve:stop`, as in the other tools. The old names
+  do nothing any more: `securenotes stop` only shows the list of commands, and what is unlocked stays unlocked.
 
 ### Fixed
 - The service keeps running when the terminal of the viewer or command that started it closes, or at Ctrl+C there.
 
 ### Security
-- Every library is up to date; the new Guzzle, CommonMark and Carbon fix known vulnerabilities.
+- The libraries are updated within their allowed versions; the new Guzzle, CommonMark and Carbon fix known vulnerabilities.
 
 ## [0.3.0] - 2026-12-19
 

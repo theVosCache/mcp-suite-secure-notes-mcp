@@ -36,7 +36,7 @@ tests mirror it (`tests/Feature/SecureNotes`; the command tests, `tests/Support`
 ```
 app/SecureNotes/
   SecureNotes.php  who the tool is (`Tool`), for the packages
-  Server/       the background service (`serve`): state, API methods (`Methods/`), viewer codes and access tokens
+  Server/       the background service (`serve:start`): state, API methods (`Methods/`), viewer codes and access tokens
                 (`Access/`), the call log and service log (`Logs/`)
   Mcp/          the MCP server (`securenotes mcp`): the session, the tool list, the tools (`Tools/`)
   Tui/          the dashboard (`Dashboard/`), the project and space viewers (`Viewer/`), opening a viewer from the
