@@ -67,7 +67,7 @@ jobs:
           grep -q 'not set up yet' <<< "${refused}"
           ./builds/securenotes setup --timezone=UTC --no-interaction
           ./builds/securenotes status
-          ./builds/securenotes stop
+          ./builds/securenotes serve:stop
 
       - name: Keep the PHAR (manual runs)
         if: github.ref_type != 'tag'

@@ -163,7 +163,7 @@ they are and when they changed, and which AI client used which container when.
 
 ## 8. Runtime behaviour
 
-**One process holds unlocked keys: the service** (`securenotes serve`, one per user, started by its first client,
+**One process holds unlocked keys: the service** (`securenotes serve:start`, one per user, started by its first client,
 socket in the home, umask 0077). The MCP servers, the CLI, the dashboard and the container TUIs are its clients over
 the socket; none of them reads or writes the vaults or configs. The service starts with **everything locked**.
 

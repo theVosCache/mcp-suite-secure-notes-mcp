@@ -175,7 +175,7 @@ it('says the code ended once after the service restarted, and does not pick by c
     $session->initialize();
     $session->text('target_use', ['code' => $this->tui->code]);
 
-    Tool::cli($this->home, ['stop']);
+    Tool::cli($this->home, ['serve:stop']);
     Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
 
     $answer = $session->call('notes_index');
@@ -194,7 +194,7 @@ it('says the code ended after a restart also when a tool without a pick met the 
     $session->initialize();
     $session->text('target_use', ['code' => $this->tui->code]);
 
-    Tool::cli($this->home, ['stop']);
+    Tool::cli($this->home, ['serve:stop']);
     Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
     expect($session->text('securenotes_info'))->toContain('pick: none');
 
@@ -205,7 +205,7 @@ it('says the code ended after a restart also when a tool without a pick met the 
     // A new pick after a restart: nothing more is said about the old one.
     $this->tui = openAcme($this->home);
     $session->text('target_use', ['code' => $this->tui->code]);
-    Tool::cli($this->home, ['stop']);
+    Tool::cli($this->home, ['serve:stop']);
     Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
     $session->text('targets_list');
     $this->tui = openAcme($this->home);

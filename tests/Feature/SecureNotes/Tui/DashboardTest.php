@@ -440,7 +440,10 @@ it('shows an empty home on the Overview, and how to start', function (): void {
         ->toContain('Keyring: none yet. Create it in the Security tab.')
         ->toContain('Projects: 0')->toContain('Spaces: 0')->toContain('Open in a viewer now: 0')
         ->toContain('Access: no requests waiting, 0 tokens active.')
-        ->toContain('securenotes project:create <name>')->toContain('Recent activity')->toContain('Nothing yet.');
+        ->toContain('Press n in the Projects tab to make one.')->toContain('Press n in the Spaces tab to make one.')
+        ->toContain('Recent activity')->toContain('Nothing yet.');
+    // The whole status line fits on a normal terminal.
+    expect(Render::text($viewer->build(), 80, 24))->toContain('o or Enter opens it. Tab next tab.');
 });
 
 it('shows the keyring, the projects and spaces and what changed last on the Overview', function (): void {

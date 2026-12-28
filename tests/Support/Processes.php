@@ -45,7 +45,7 @@ final class Processes
      */
     public static function serve(string $home, array $environment = []): Process
     {
-        $process = new Process([PHP_BINARY, self::binary(), 'serve'], null, ['SECURENOTES_HOME' => $home, ...$environment]);
+        $process = new Process([PHP_BINARY, self::binary(), 'serve:start'], null, ['SECURENOTES_HOME' => $home, ...$environment]);
         $process->start();
         self::$started[] = $process;
         self::$homes[] = $home;

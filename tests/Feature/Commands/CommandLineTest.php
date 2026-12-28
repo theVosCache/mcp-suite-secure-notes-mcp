@@ -43,8 +43,8 @@ it('sets up without asking when the options are given', function (): void {
 it('has no launchd agent: the first command or MCP call starts the service', function (): void {
     $list = Processes::cli($this->home, ['list']);
 
-    expect($list->getOutput())->toContain('serve')
-        ->and($list->getOutput())->toContain('stop')
+    expect($list->getOutput())->toContain('serve:start')
+        ->and($list->getOutput())->toContain('serve:stop')
         ->and($list->getOutput())->not->toContain('service:install')
         ->and($list->getOutput())->not->toContain('service:uninstall');
 });

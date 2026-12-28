@@ -46,7 +46,7 @@ it('says so when the running service could not be stopped', function (): void {
     (fn () => $this->client = null)->call($after);
     $after->afterSwap();
 
-    expect($after->message())->toContain('could not be stopped')->toContain('securenotes stop')
+    expect($after->message())->toContain('could not be stopped')->toContain('securenotes serve:stop')
         ->and(file_exists(Tool::socket($this->home)))->toBeTrue();
     $service->stop();
 });

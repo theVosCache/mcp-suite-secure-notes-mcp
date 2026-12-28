@@ -40,7 +40,7 @@ it('changes the keyring password', function (): void {
 
 it('asks for the keyring password before it seals a new project to the keyring after a restart', function (): void {
     Tool::cli($this->home, ['keyring:create'], [], "keyring password\nkeyring password\n");
-    Tool::cli($this->home, ['stop']);
+    Tool::cli($this->home, ['serve:stop']);
     Tool::waitFor(fn (): bool => ! file_exists(Tool::socket($this->home)), 5.0);
 
     $wrong = Tool::cli($this->home, ['project:create', 'Acme'], [], "wrong password\n");

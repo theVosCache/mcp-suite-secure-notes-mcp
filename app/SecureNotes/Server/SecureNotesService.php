@@ -195,7 +195,7 @@ final class SecureNotesService extends ServiceDefinition
 
     public function serveCommand(): array
     {
-        return [...SecureNotes::command(), 'serve'];
+        return [...SecureNotes::command(), 'serve:start'];
     }
 
     public function serviceEnvironment(): array

@@ -70,7 +70,7 @@ it('stops on service.stop from the CLI, after wiping every key', function (): vo
     $unlocker->open('project', 'acme');
     $unlocker->unlock(UnlockCredentials::typed('keyring password'));
 
-    expect(Tool::cli($this->home, ['stop'])->getExitCode())->toBe(0);
+    expect(Tool::cli($this->home, ['serve:stop'])->getExitCode())->toBe(0);
     $this->service->wait();
 
     expect((string) file_get_contents($this->home.'/log/securenotes.log'))->toContain('locked project:acme (stopping)')->toContain('every key was wiped');

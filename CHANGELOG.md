@@ -5,6 +5,8 @@ versioning.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
 ### Added
 - Service API 3, for the screens of 0.4.0: `container.list` gives the number of items and the last change of each
   container (from file names and dates, also while it is locked; not to an AI), and `tui.calls` gives a viewer the AI
@@ -51,10 +53,14 @@ versioning.
 - A linked space is found by its slug first, and by its name only when no slug matches.
 - A wrong PIN is tried on one security key only, also when more keys are set up: a key allows only a few wrong PINs.
 - An unlock fails, and locks again, when the notes cannot be read; before, the viewer opened without notes.
-- The TUI package is 0.5.0, which has the lock screen.
+- The TUI package is 0.5.0, which has the lock screen; the common package is 0.3.0 and the service package 0.4.1.
+- `securenotes serve` and `securenotes stop` are now `serve:start` and `serve:stop`, as in the other tools.
+
+### Fixed
+- The service keeps running when the terminal of the viewer or command that started it closes, or at Ctrl+C there.
 
 ### Security
-- Guzzle 7.19.1, CommonMark 2.11.5 and Carbon 3.17.0, which fix known vulnerabilities.
+- Every library is up to date; the new Guzzle, CommonMark and Carbon fix known vulnerabilities.
 
 ## [0.3.0] - 2026-12-19
 

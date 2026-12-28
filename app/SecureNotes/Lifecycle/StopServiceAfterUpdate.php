@@ -70,7 +70,7 @@ final class StopServiceAfterUpdate implements AfterUpdate
     public function message(): string
     {
         if ($this->wasRunning && ! $this->stopped) {
-            return 'The securenotes service could not be stopped: the old version still runs and keeps what is unlocked. Stop it with `securenotes stop`; the next command starts the new version.'."\n";
+            return 'The securenotes service could not be stopped: the old version still runs and keeps what is unlocked. Stop it with `securenotes serve:stop`; the next command starts the new version.'."\n";
         }
         if (! $this->stopped) {
             return '';
