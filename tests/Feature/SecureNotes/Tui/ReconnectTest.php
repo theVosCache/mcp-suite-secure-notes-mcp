@@ -21,7 +21,7 @@ it('hides what it showed and opens the container again when the service restarts
     $viewer->tick();
     expect($data->isLocked())->toBeFalse()->and($data->index['project']['notes'])->toHaveCount(1);
 
-    Tool::cli($this->home, ['stop']);
+    Tool::cli($this->home, ['serve:stop']);
     $service->wait();
     Tool::serve($this->home);
     Tool::waitFor(function () use ($viewer, $data): bool {

@@ -124,7 +124,7 @@ final class OverviewTab implements Tab
 
     public function hint(): string
     {
-        return 'Left/Right picks a list, Up/Down selects, o or Enter opens it in a viewer. Tab switches to Projects, Spaces, Access, Templates and Security.';
+        return 'Left/Right picks a list, Up/Down selects, o or Enter opens it. Tab next tab.';
     }
 
     public function tick(): TickResult
@@ -203,7 +203,7 @@ final class OverviewTab implements Tab
     {
         $containers = $this->rows($pane);
         if ($containers === []) {
-            return Theme::text("None yet. Create one with `securenotes {$kind}:create <name>`.", Theme::muted());
+            return Theme::text('None yet. Press n in the '.ucfirst($kind).'s tab to make one.', Theme::muted());
         }
 
         // On a narrow screen the protection goes: the summary counts it, and Recent activity and the tabs show it.
