@@ -5,6 +5,15 @@ versioning.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-29
+
+### Changed
+- `securenotes self-update` goes through the `gh` CLI first when it is installed and logged in: GitHub then allows 5,000
+  requests an hour instead of 60. Without `gh`, or when it fails, it works as before. The first update to this version
+  still goes the old way.
+- When GitHub's limit is reached, the message says until when.
+- The common package is 0.4.0.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added
