@@ -296,8 +296,11 @@ copies of every master key, the run key and the codes' hash key, and removes its
 
 **Updates** (`securenotes self-update`): the PHAR is downloaded from the latest GitHub release and checked against a
 digest from that same release. That catches a broken download, not a malicious release: whoever can publish a release
-in the repository can ship code that runs as the user (section 9). A crash or SIGKILL loses the keys with the
-process.
+in the repository can ship code that runs as the user (section 9). When the `gh` CLI is installed and logged in, the
+download goes through it, as a process of its own. That process holds nothing secret of this tool: updating needs no
+password or key, and what `gh` inherits is the environment (the home folder and settings such as the time zone) and the
+update's connection to the service, which every program of the user can open too. GitHub's token goes to `gh` only in its
+environment, and is not written to a log or a message. A crash or SIGKILL loses the keys with the process.
 
 ## 8a. Access tokens
 

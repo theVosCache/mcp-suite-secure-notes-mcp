@@ -38,6 +38,16 @@ it('does nothing when no service runs', function (): void {
         ->and(file_exists(Tool::socket($this->home)))->toBeFalse();
 });
 
+it('says that the old version still runs when a service started during the download', function (): void {
+    $after = app(AfterUpdate::class);
+    $after->prepare();
+    $service = Tool::serve($this->home);
+    $after->afterSwap();
+
+    expect($after->message())->toContain('the old version still runs')->toContain('securenotes serve:stop');
+    $service->stop();
+});
+
 it('says so when the running service could not be stopped', function (): void {
     $service = Tool::serve($this->home);
     $after = app(AfterUpdate::class);
