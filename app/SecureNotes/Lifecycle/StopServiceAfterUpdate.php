@@ -51,6 +51,9 @@ final class StopServiceAfterUpdate implements AfterUpdate
     public function afterSwap(): void
     {
         if (! $this->client instanceof ServiceClient) {
+            // Something may have started the old version during the download: the message then says that it still runs.
+            $this->wasRunning = $this->wasRunning || file_exists($this->socketPath);
+
             return;
         }
         try {

@@ -7909,7 +7909,7 @@
             "version": "0.4.0",
             "source": {
                 "type": "git",
-                "url": "git@github.com:theVosCache/mcp-suite-package-common.git",
+                "url": "https://github.com/theVosCache/mcp-suite-package-common.git",
                 "reference": "04bcd7480b9e654a43e2802ae591caf66032fb85"
             },
             "dist": {
@@ -7957,6 +7957,10 @@
                 "proprietary"
             ],
             "description": "The parts every mcp-suite tool shares: safe file writes, the home folder, versions and builds, self-update, local time and the setup flow.",
+            "support": {
+                "source": "https://github.com/theVosCache/mcp-suite-package-common/tree/0.4.0",
+                "issues": "https://github.com/theVosCache/mcp-suite-package-common/issues"
+            },
             "time": "2026-12-28T21:42:58+00:00"
         },
         {

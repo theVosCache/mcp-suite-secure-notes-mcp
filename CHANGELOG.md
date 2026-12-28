@@ -12,6 +12,7 @@ versioning.
   requests an hour instead of 60. Without `gh`, or when it fails, it works as before. The first update to this version
   still goes the old way.
 - When GitHub's limit is reached, the message says until when.
+- When a service starts while the update downloads, the update says that the old version still runs, and how to stop it.
 - The common package is 0.4.0.
 
 ## [0.4.0] - 2026-12-28
