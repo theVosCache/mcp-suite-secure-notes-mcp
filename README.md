@@ -88,3 +88,7 @@ notes tools are listed once a session picks a project or space.
 An AI reaches a project or space only with the code its unlocked viewer shows. With an access token you approved in the
 dashboard it reaches one project without its viewer (read-only), and that project's linked spaces by their link's
 mode.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

@@ -5,6 +5,9 @@ versioning.
 
 ## [Unreleased]
 
+### Changed
+- The license is MIT, see `LICENSE`. It was `proprietary`.
+
 ## [0.4.2] - 2026-12-29
 
 ### Changed
