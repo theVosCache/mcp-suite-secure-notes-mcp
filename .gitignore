@@ -5,6 +5,5 @@
 .phpunit.cache
 .env
 /storage
-/builds/*
-!/builds/.build-number
+/builds/
 .DS_Store
