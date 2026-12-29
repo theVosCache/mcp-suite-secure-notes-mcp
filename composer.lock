@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "0c48e1e840a0a1f60d5d19a86b327163",
+    "content-hash": "a3781089637edf2c76d52f3b92f38060",
     "packages": [
         {
             "name": "brick/math",
@@ -7906,16 +7906,16 @@
         },
         {
             "name": "thevoscache/mcp-suite-common",
-            "version": "0.4.0",
+            "version": "0.5.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/theVosCache/mcp-suite-package-common.git",
-                "reference": "04bcd7480b9e654a43e2802ae591caf66032fb85"
+                "reference": "f7ea6c6aa99ac3f902811cd911cdf2c48f573605"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-common/zipball/04bcd7480b9e654a43e2802ae591caf66032fb85",
-                "reference": "04bcd7480b9e654a43e2802ae591caf66032fb85",
+                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-common/zipball/f7ea6c6aa99ac3f902811cd911cdf2c48f573605",
+                "reference": "f7ea6c6aa99ac3f902811cd911cdf2c48f573605",
                 "shasum": ""
             },
             "require": {
@@ -7958,10 +7958,10 @@
             ],
             "description": "The parts every mcp-suite tool shares: safe file writes, the home folder, versions and builds, self-update, local time and the setup flow.",
             "support": {
-                "source": "https://github.com/theVosCache/mcp-suite-package-common/tree/0.4.0",
+                "source": "https://github.com/theVosCache/mcp-suite-package-common/tree/0.5.0",
                 "issues": "https://github.com/theVosCache/mcp-suite-package-common/issues"
             },
-            "time": "2026-12-28T21:42:58+00:00"
+            "time": "2026-12-29T20:06:25+00:00"
         },
         {
             "name": "thevoscache/mcp-suite-service",

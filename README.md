@@ -21,8 +21,8 @@ Updates: `securenotes self-update` (it stops the service, which locks everything
 installed and logged in, and works without it too. Then close and open again every viewer and the dashboard, and restart
 your AI sessions: they still run the old version.
 
-A release is made by pushing a version tag (such as `0.1.0`) on master: the release workflow tests, builds the PHAR,
-publishes it with that version's section of `CHANGELOG.md`, and commits the raised build number back.
+A release is made by pushing a version tag (such as `0.1.0`) on master: the release workflow tests, builds the PHAR and
+publishes it with that version's section of `CHANGELOG.md`.
 
 ## Use it yourself
 

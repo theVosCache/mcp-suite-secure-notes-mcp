@@ -5,6 +5,13 @@ versioning.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-29
+
+### Changed
+- Versions are plain, without a build number: `securenotes --version` says `0.4.2`, and a local build the next patch as
+  `0.4.3-dev`. `self-update` from an older version with a build number works as before.
+- The common package is 0.5.0.
+
 ## [0.4.1] - 2026-12-29
 
 ### Changed
