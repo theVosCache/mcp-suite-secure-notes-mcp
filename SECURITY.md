@@ -393,6 +393,8 @@ call** (same user, 0600, never logged); only a protection change (a new master k
     code or a token (F11).
 21. **Updates trust the GitHub release** (F12): `self-update` checks a digest from the same release, so a malicious
     release is not caught.
+22. **Notes can stay on a viewer's screen for about 10 seconds after the service died**, when that happens in the middle of
+    one of the viewer's calls: that call first tries to reach the service again. Otherwise the viewer hides them at once.
 
 ## 10. How to check the claims
 
