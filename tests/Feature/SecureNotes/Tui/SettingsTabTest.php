@@ -25,6 +25,7 @@ use Tests\Support\FailingBackend;
 use Tests\Support\FakeFido2Runner;
 use Tests\Support\InProcess;
 use Tests\Support\InProcessBackend;
+use Tests\Support\Processes as Tool;
 use TheVosCache\McpSuite\Tui\Notifier;
 use TheVosCache\McpSuite\Tui\TabbedViewer;
 use TheVosCache\McpSuite\Tui\Testing\Keys;
@@ -400,7 +401,11 @@ it('says what became of a change when the service answers again', function (): v
     askOwnPassword($viewer);
     typeRecoveryKey($viewer);
     $data->backend->gone = false;
-    $viewer->tick();
+    Tool::waitFor(function () use ($viewer, $data): bool {
+        $viewer->tick();
+
+        return $data->problem === null;
+    }, 5.0);
     expect($data->message->text())->toBe('The protection was changed to: own password.')->and($data->unsureChange)->toBeNull();
 });
 

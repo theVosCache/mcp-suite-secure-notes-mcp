@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\SecureNotes\Tui;
 
 use TheVosCache\McpSuite\Service\Client\ServiceClient;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
 use Throwable;
 
 /**
@@ -20,6 +21,9 @@ final class ApiBackend implements Backend
 
     private bool $lost = false;
 
+    /** Nothing answered: only a call tries to connect again, so one tick does not wait for that twice. */
+    private bool $down = false;
+
     public function __construct(private readonly ServiceClient $client)
     {
         // A new connection (the service restarted, or the socket broke) has no subscription and no opened container.
@@ -32,15 +36,19 @@ final class ApiBackend implements Backend
     public function call(string $method, array $params = []): array
     {
         $this->subscribe();
+        $this->down = false;
 
         return $this->client->call($method, $params);
     }
 
     public function events(): array
     {
-        $this->subscribe();
+        if ($this->down) {
+            return [];
+        }
         $events = [];
         try {
+            $this->subscribe();
             while (($event = $this->client->nextEvent(0.001)) !== null) {
                 $events[] = $event;
             }
@@ -48,6 +56,7 @@ final class ApiBackend implements Backend
             // The socket is gone: the screen hears of it now, and subscribes and opens again on the next call.
             $this->lost = true;
             $this->subscribed = false;
+            $this->down = true;
             $this->client->close();
         }
         if ($this->lost) {
@@ -66,8 +75,13 @@ final class ApiBackend implements Backend
         $this->subscribed = true;
         try {
             $this->client->call('subscribe', ['events' => ['*']]);
-        } catch (Throwable) {
+        } catch (ServiceError) {
             $this->subscribed = false;
+        } catch (Throwable $problem) {
+            // Nothing answers: trying the call itself too would only wait as long again.
+            $this->subscribed = false;
+
+            throw $problem;
         }
     }
 }

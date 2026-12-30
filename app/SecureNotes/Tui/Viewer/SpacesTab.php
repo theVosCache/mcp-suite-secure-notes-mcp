@@ -218,8 +218,7 @@ final class SpacesTab extends ViewerListTab implements TakesEscape
                 sodium_memzero($typed);
             }
         }
-        $this->viewer->reload();
-        $this->viewer->tick();
+        $this->viewer->loadNow();
         $this->viewer->message->set("Unlocked '{$space['name']}'.");
         $this->show((string) $space['slug']);
 

@@ -60,7 +60,7 @@ final class Processes
     /**
      * Whether the service answers a connection: its socket file is there a moment before it listens.
      */
-    private static function listens(string $home): bool
+    public static function listens(string $home): bool
     {
         $stream = file_exists(self::socket($home)) ? @stream_socket_client('unix://'.self::socket($home), $code, $error, 1.0) : false;
         if ($stream === false) {

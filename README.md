@@ -21,6 +21,27 @@ Updates: `securenotes self-update` (it stops the service, which locks everything
 installed and logged in, and works without it too. Then close and open again every viewer and the dashboard, and restart
 your AI sessions: they still run the old version.
 
+A build of your own (`php securenotes build`) goes in place with `mv`, never with `cp` over the installed file: a running
+service notices that its file was replaced and stops by itself, and after `cp` it may not be able to do that cleanly.
+
+```bash
+mv builds/securenotes ~/.bin/securenotes
+```
+
+### Homebrew
+A Homebrew cask is planned but **not available yet**; until then, install as above. Moving to it from a PHAR you put in
+place yourself (here in `~/.bin`) will go like this:
+
+1. Stop the service with `securenotes serve:stop`. This locks everything.
+2. Remove the old file with `rm ~/.bin/securenotes`, so your shell does not find it before Homebrew's.
+3. Install the cask. Your notes and settings stay in `~/.securenotes`, so `setup` is not needed again.
+4. Open your viewers and the dashboard again, and restart your AI sessions. An MCP registration with the full path of the
+   old file has to change to `securenotes`.
+
+Homebrew then does the updates (`brew upgrade --cask`): `securenotes self-update` changes nothing in a cask and names the
+command. An upgrade stops the service, which locks everything.
+
+### Releases
 A release is made by pushing a version tag (such as `0.1.0`) on master: the release workflow tests, builds the PHAR and
 publishes it with that version's section of `CHANGELOG.md`.
 

@@ -291,7 +291,8 @@ the dashboard manage. They keep honest clients apart: any same-user process can 
 commands (such as `link`) ask for no password. The client name is what the client reported; it is logged, never
 trusted.
 
-**Ending**: on `service.stop`, `self-update`, SIGTERM, SIGINT and SIGHUP the service ends every viewer code, wipes its
+**Ending**: on `service.stop`, `self-update`, SIGTERM, SIGINT and SIGHUP, and within a few seconds after its own PHAR was
+removed or replaced (by Homebrew, for example), the service ends every viewer code, wipes its
 copies of every master key, the run key and the codes' hash key, and removes its socket.
 
 **Updates** (`securenotes self-update`): the PHAR is downloaded from the latest GitHub release and checked against a
@@ -392,6 +393,8 @@ call** (same user, 0600, never logged); only a protection change (a new master k
     code or a token (F11).
 21. **Updates trust the GitHub release** (F12): `self-update` checks a digest from the same release, so a malicious
     release is not caught.
+22. **Notes can stay on a viewer's screen for about 10 seconds after the service died**, when that happens in the middle of
+    one of the viewer's calls: that call first tries to reach the service again. Otherwise the viewer hides them at once.
 
 ## 10. How to check the claims
 

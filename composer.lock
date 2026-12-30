@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "a3781089637edf2c76d52f3b92f38060",
+    "content-hash": "ed0a73b845e6bb29fac80e518b23ca46",
     "packages": [
         {
             "name": "brick/math",
@@ -7906,16 +7906,16 @@
         },
         {
             "name": "thevoscache/mcp-suite-common",
-            "version": "0.5.0",
+            "version": "0.6.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/theVosCache/mcp-suite-package-common.git",
-                "reference": "f7ea6c6aa99ac3f902811cd911cdf2c48f573605"
+                "reference": "c133c3182ad9dcaccc65dbdf599e764e7f0de1a7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-common/zipball/f7ea6c6aa99ac3f902811cd911cdf2c48f573605",
-                "reference": "f7ea6c6aa99ac3f902811cd911cdf2c48f573605",
+                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-common/zipball/c133c3182ad9dcaccc65dbdf599e764e7f0de1a7",
+                "reference": "c133c3182ad9dcaccc65dbdf599e764e7f0de1a7",
                 "shasum": ""
             },
             "require": {
@@ -7954,27 +7954,27 @@
                 }
             },
             "license": [
-                "proprietary"
+                "MIT"
             ],
             "description": "The parts every mcp-suite tool shares: safe file writes, the home folder, versions and builds, self-update, local time and the setup flow.",
             "support": {
-                "source": "https://github.com/theVosCache/mcp-suite-package-common/tree/0.5.0",
+                "source": "https://github.com/theVosCache/mcp-suite-package-common/tree/0.6.0",
                 "issues": "https://github.com/theVosCache/mcp-suite-package-common/issues"
             },
-            "time": "2026-12-29T20:06:25+00:00"
+            "time": "2026-12-30T11:49:38+00:00"
         },
         {
             "name": "thevoscache/mcp-suite-service",
-            "version": "0.4.1",
+            "version": "0.5.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/theVosCache/mcp-suite-package-service.git",
-                "reference": "50626b0e83b12c42984ad3cef696ebfb798e65f8"
+                "reference": "d3356eb8af0172cf4fea3a68ee600fd863e4b704"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-service/zipball/50626b0e83b12c42984ad3cef696ebfb798e65f8",
-                "reference": "50626b0e83b12c42984ad3cef696ebfb798e65f8",
+                "url": "https://api.github.com/repos/theVosCache/mcp-suite-package-service/zipball/d3356eb8af0172cf4fea3a68ee600fd863e4b704",
+                "reference": "d3356eb8af0172cf4fea3a68ee600fd863e4b704",
                 "shasum": ""
             },
             "require": {
@@ -7983,7 +7983,8 @@
                 "php": "^8.3",
                 "react/event-loop": "^1.5",
                 "react/socket": "^1.16",
-                "symfony/process": "^7.4 || ^8.0"
+                "symfony/process": "^7.4 || ^8.0",
+                "thevoscache/mcp-suite-common": ">=0.6 <1.0"
             },
             "require-dev": {
                 "laravel/pint": "^1.33",
@@ -8009,14 +8010,14 @@
                 }
             },
             "license": [
-                "proprietary"
+                "MIT"
             ],
             "description": "The base backend service of an mcp-suite tool: one process per user that owns the data, a Unix socket, and the API standard every client of the tool uses.",
             "support": {
-                "source": "https://github.com/theVosCache/mcp-suite-package-service/tree/0.4.1",
+                "source": "https://github.com/theVosCache/mcp-suite-package-service/tree/0.5.1",
                 "issues": "https://github.com/theVosCache/mcp-suite-package-service/issues"
             },
-            "time": "2026-12-24T14:11:53+00:00"
+            "time": "2026-12-30T12:23:28+00:00"
         },
         {
             "name": "thevoscache/mcp-suite-tui",
