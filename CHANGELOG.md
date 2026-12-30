@@ -16,7 +16,7 @@ versioning.
 ### Changed
 - `serve:stop` waits until the service is gone, up to 30 seconds, and fails when it still runs. It succeeds when nothing
   runs, and it works before `setup` too.
-- The common package is 0.6.0 and the service package 0.5.0. The license is MIT.
+- The common package is 0.6.0 and the service package 0.5.1. The license is MIT.
 
 ### Fixed
 - A viewer whose service stopped hides its notes at once, before it tries to reach the service again. When nothing could
