@@ -62,7 +62,7 @@ it('does not take a new service that started right after for the old one', funct
 
     expect($after->message())->toContain('Stopped the securenotes service')
         ->and($old->isRunning())->toBeFalse()
-        ->and(Tool::waitFor(fn (): bool => file_exists(Tool::socket($this->home)), 10.0))->toBeTrue();
+        ->and(Tool::waitFor(fn (): bool => Tool::listens($this->home), 10.0))->toBeTrue();
     Tool::client($this->home)->call('service.stop');
     $next->wait();
 });

@@ -103,7 +103,7 @@ final class ViewerData extends ScreenData
     public function open(): void
     {
         $this->opened = $this->unlocker->open($this->kind, $this->slug);
-        $this->tick();
+        $this->loadNow();
     }
 
     public function name(): string
@@ -352,6 +352,8 @@ final class ViewerData extends ScreenData
      */
     private function hide(): void
     {
+        // Only what was there to hide is drawn first: a service that stays away says so on every try.
+        $this->drawFirst = $this->drawFirst || ! $this->isLocked() || $this->index !== [];
         $this->opened['container']['locked'] = true;
         $this->index = [];
         $this->review = [];
@@ -360,7 +362,6 @@ final class ViewerData extends ScreenData
         $this->sessions = [];
         $this->tokens = [];
         $this->calls = [];
-        $this->drawFirst = true;
     }
 
     /**
@@ -369,7 +370,7 @@ final class ViewerData extends ScreenData
     private function hideSpace(string $slug): void
     {
         foreach ($this->spaces() as $i => $space) {
-            if ($space['slug'] === $slug && ($space['config']['protection'] ?? 'none') !== 'none') {
+            if ($space['slug'] === $slug && ! $space['locked'] && ($space['config']['protection'] ?? 'none') !== 'none') {
                 $this->opened['spaces'][$i]['locked'] = true;
                 $this->drawFirst = true;
             }

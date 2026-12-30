@@ -24,7 +24,7 @@ abstract class ScreenData
     /** Until when tick() leaves the service alone, so the screen is drawn and keys are handled first. */
     private float $restUntil = 0.0;
 
-    /** onEvents() hid something: that has to leave the screen before anything is loaded. */
+    /** onEvents() took something off the screen: that has to be drawn before anything is loaded. */
     protected bool $drawFirst = false;
 
     public function __construct(public readonly Backend $backend, public readonly StatusMessage $message = new StatusMessage) {}
@@ -46,19 +46,32 @@ abstract class ScreenData
 
     public function tick(): bool
     {
-        if (microtime(true) < $this->restUntil) {
-            return false;
-        }
-        $asked = $this->dirty;
+        return microtime(true) >= $this->restUntil && $this->update(false);
+    }
+
+    /**
+     * Loads now, for a step that goes on with what the service answers (opening, unlocking, locking, whether a change
+     * was made). Everything else asks with reload(), and the screen's own tick loads.
+     */
+    public function loadNow(): void
+    {
+        $this->dirty = true;
+        $this->update(true);
+    }
+
+    /**
+     * @param  bool  $now  also when something was hidden that is still on the screen
+     */
+    private function update(bool $now): bool
+    {
         $events = $this->backend->events();
         if ($events !== []) {
             $this->onEvents($events);
         }
         $drawFirst = $this->drawFirst;
         $this->drawFirst = false;
-        if ($drawFirst && ! $asked) {
-            // Reaching the service can take long, or fail for good (the tool was removed). Not when a load was asked
-            // for: that caller needs the answer now.
+        if ($drawFirst && ! $now) {
+            // Reaching the service can take long, or fail for good (the tool was removed).
             $this->restUntil = microtime(true) + 0.3;
             $this->version++;
 
@@ -71,6 +84,7 @@ abstract class ScreenData
         try {
             $this->load();
             $this->problem = null;
+            $this->restUntil = 0.0;
         } catch (Throwable $exception) {
             $this->dirty = true;
             $this->problem = $exception->getMessage();
@@ -91,7 +105,6 @@ abstract class ScreenData
     public function reload(): void
     {
         $this->dirty = true;
-        $this->restUntil = 0.0;
     }
 
     /**

@@ -26,7 +26,8 @@ final class StopServiceAfterUpdate implements AfterUpdate
 
     public function prepare(): void
     {
-        // The old PHAR stays readable for this process, so classes still load after the swap.
+        // Classes still load after the swap: the service package holds the old PHAR from the start, and here once more
+        // because everything below depends on it.
         OwnFile::hold();
     }
 

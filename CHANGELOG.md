@@ -16,16 +16,14 @@ versioning.
 ### Changed
 - `serve:stop` waits until the service is gone, up to 30 seconds, and fails when it still runs. It succeeds when nothing
   runs, and it works before `setup` too.
-- The common package is 0.6.0 and the service package 0.5.1. The license is MIT.
+- The common package is 0.6.0 and the service package 0.5.1.
+- The license is MIT, see `LICENSE`. It was `proprietary`.
 
 ### Fixed
 - A viewer whose service stopped hides its notes at once, before it tries to reach the service again. When nothing could
   start the service (the tool was removed), they stayed on the screen.
 - `self-update` could say that the old version still runs while it had stopped, or was about to stop by itself. It now
   follows the service's process, and also stops a service that started during the download.
-
-### Changed
-- The license is MIT, see `LICENSE`. It was `proprietary`.
 
 ## [0.4.2] - 2026-12-29
 

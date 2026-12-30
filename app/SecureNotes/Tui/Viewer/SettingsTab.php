@@ -300,9 +300,8 @@ final class SettingsTab extends ViewerListTab
         try {
             $ended = $change();
         } catch (RuntimeException $problem) {
-            $this->viewer->reload();
             // Also takes in a lost connection, which locks the screen and ends the code.
-            $this->viewer->tick();
+            $this->viewer->loadNow();
             $locked = $this->viewer->isEncrypted() && $this->viewer->isLocked();
             if ($locked || $this->viewer->problem !== null) {
                 // The lock screen takes this one away; it says there what became of the change.
@@ -335,8 +334,7 @@ final class SettingsTab extends ViewerListTab
 
     private function changed(Protection $target, string $more): void
     {
-        $this->viewer->reload();
-        $this->viewer->tick();
+        $this->viewer->loadNow();
         $this->viewer->message->set(trim("The project now uses: {$target->label()}. {$more}"));
     }
 

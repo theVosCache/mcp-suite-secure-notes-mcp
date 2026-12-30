@@ -21,6 +21,9 @@ final class ApiBackend implements Backend
 
     private bool $lost = false;
 
+    /** Nothing answered: only a call tries to connect again, so one tick does not wait for that twice. */
+    private bool $down = false;
+
     public function __construct(private readonly ServiceClient $client)
     {
         // A new connection (the service restarted, or the socket broke) has no subscription and no opened container.
@@ -33,12 +36,16 @@ final class ApiBackend implements Backend
     public function call(string $method, array $params = []): array
     {
         $this->subscribe();
+        $this->down = false;
 
         return $this->client->call($method, $params);
     }
 
     public function events(): array
     {
+        if ($this->down) {
+            return [];
+        }
         $events = [];
         try {
             $this->subscribe();
@@ -49,6 +56,7 @@ final class ApiBackend implements Backend
             // The socket is gone: the screen hears of it now, and subscribes and opens again on the next call.
             $this->lost = true;
             $this->subscribed = false;
+            $this->down = true;
             $this->client->close();
         }
         if ($this->lost) {

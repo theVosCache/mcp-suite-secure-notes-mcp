@@ -12,7 +12,7 @@ use TheVosCache\McpSuite\Service\Client\Starter;
 use TheVosCache\McpSuite\Tui\Notifier;
 use TheVosCache\McpSuite\Tui\Testing\Render;
 
-it('hides what it showed before it tries to reach the service again', function (): void {
+it('hides what it showed before it tries to reach the service again', function (string $before): void {
     $service = Tool::serve($this->home);
     Tool::cli($this->home, ['project:create', 'Acme', '--protection=own'], [], "own password 1\nown password 1\n");
     // Like a tool that was removed: nothing can start the service again, and trying takes a while.
@@ -35,24 +35,44 @@ it('hides what it showed before it tries to reach the service again', function (
     openScreen($viewer, 'own password 1');
     $data->act('notes.create', ['title' => 'Secret plan', 'summary' => 'x', 'body' => 'y']);
     $viewer->tick();
-    expect(Render::text($viewer->build()))->not->toContain('is locked');
+    expect(Render::text($viewer->build()))->not->toContain('is locked')->and($data->index)->not->toBe([]);
+    if ($before === 'a load was asked for') {
+        $data->reload();
+    }
+    if ($before === 'a linked space was just locked') {
+        $data->opened['spaces'] = [['slug' => 'team', 'name' => 'Team', 'mode' => 'read', 'locked' => false, 'config' => ['protection' => 'own']]];
+        (fn () => $this->onEvents([['event' => 'lock.changed', 'data' => ['kind' => 'space', 'slug' => 'team', 'locked' => true, 'why' => 'idle']]]))->call($data);
+        $viewer->tick(); // draws that, and rests a moment before it loads
+        expect($data->index)->not->toBe([]);
+    }
+    if ($before === 'the last load failed') {
+        (function (): void {
+            $this->dirty = true;
+            $this->problem = 'It failed.';
+        })->call($data);
+    }
 
     $service->signal(SIGTERM);
     $service->wait();
-    $viewer->tick();
+    Tool::waitFor(function () use ($viewer, $data): bool {
+        $viewer->tick();
+
+        return $data->index === [];
+    }, 5.0);
 
     expect($tries)->toBe(0)
         ->and($data->index)->toBe([])
         ->and($viewer->showsLockScreen())->toBeTrue()
         ->and(Render::text($viewer->build()))->toContain('The service stopped or restarted, and wiped every key.');
 
-    // After that it does try again, and says when that fails.
+    // After that it does try again, once per tick, and says when that fails.
+    $data->problem = null;
     expect(Tool::waitFor(function () use ($viewer, $data): bool {
         $viewer->tick();
 
         return $data->problem !== null;
-    }, 10.0))->toBeTrue()->and($tries)->toBeGreaterThan(0);
-});
+    }, 10.0))->toBeTrue()->and($tries)->toBe(1);
+})->with(['nothing was asked', 'a load was asked for', 'a linked space was just locked', 'the last load failed']);
 
 it('hides what it showed and opens the container again when the service restarts under it', function (): void {
     $service = Tool::serve($this->home);

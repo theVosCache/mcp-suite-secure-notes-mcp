@@ -93,8 +93,7 @@ final readonly class ContainerLock implements Lockable
             $this->data->message->set($problem->getMessage(), true);
         }
         $lockedBy = $this->data->lockedBy;
-        $this->data->reload();
-        $this->data->tick();
+        $this->data->loadNow();
         // The service's event about this lock is not a lock from outside.
         $this->data->lockedBy = $lockedBy;
         if (! $this->isLocked()) {
@@ -144,8 +143,7 @@ final readonly class ContainerLock implements Lockable
                     return 'unlocked, and wiped again';
                 }),
                 new UnlockStep($second, function (): string {
-                    $this->data->reload();
-                    $this->data->tick();
+                    $this->data->loadNow();
                     throw_if($this->data->problem !== null, UnlockFailed::class, 'The notes cannot be read: '.$this->data->problem);
                     throw_if($this->isLocked(), UnlockFailed::class, 'It was locked again. Try once more.');
                     $count = count($this->data->notes());
