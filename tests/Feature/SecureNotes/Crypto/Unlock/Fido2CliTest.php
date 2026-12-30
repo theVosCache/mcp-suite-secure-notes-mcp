@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\SecureNotes\Crypto\Unlock\Fido2\Fido2Cli;
 use App\SecureNotes\Exceptions\HardwareKeyUnavailable;
+use Carbon\CarbonInterval;
+use Illuminate\Support\Sleep;
 use TheVosCache\McpSuite\Common\Support\AtomicFile;
 
 /**
@@ -186,14 +188,32 @@ it('gives up on a read error that keeps coming back', function () {
 });
 
 it('spaces out tool runs so one does not start on top of the previous one', function () {
-    stubTools(workingStubs('/dev/null'));
-    $cli = new Fido2Cli([], minGapMilliseconds: 400);
+    $log = tempnam(sys_get_temp_dir(), 'securenotes-log-');
+    stubTools(workingStubs($log));
+    (new Fido2Cli([], minGapMilliseconds: 0))->hmacSecret('Y3JlZC1pZA==', random_bytes(32), 'securenotes.local', false);
+    $runs = fn (): int => substr_count((string) file_get_contents($log), 'assert ');
+    $first = $runs();
 
-    $cli->hmacSecret('Y3JlZC1pZA==', random_bytes(32), 'securenotes.local', false);
-    $started = microtime(true);
-    $cli->hmacSecret('Y3JlZC1pZA==', random_bytes(32), 'securenotes.local', false);
+    // The wait is faked and an hour long: a slow machine cannot use it up between the two runs.
+    $waits = [];
+    Sleep::fake();
+    Sleep::whenFakingSleep(function (CarbonInterval $wait) use (&$waits, $runs): void {
+        if ($wait->totalSeconds > 1) { // the shorter ones only look whether the tool is done
+            $waits[] = ['seconds' => $wait->totalSeconds, 'runs' => $runs()];
+        }
+    });
+    try {
+        (new Fido2Cli([], minGapMilliseconds: 3_600_000))->hmacSecret('Y3JlZC1pZA==', random_bytes(32), 'securenotes.local', false);
+    } finally {
+        Sleep::fake(false);
+    }
 
-    expect(microtime(true) - $started)->toBeGreaterThan(0.3);
+    expect($first)->toBeGreaterThan(0)
+        ->and($waits)->toHaveCount(1)
+        ->and($waits[0]['seconds'])->toBeGreaterThan(3000)->toBeLessThanOrEqual(3600)
+        ->and($waits[0]['runs'])->toBe($first) // it waited before the second run started
+        ->and($runs())->toBe(2 * $first);
+    unlink($log);
 });
 
 it('gives up when the key is never touched', function () {

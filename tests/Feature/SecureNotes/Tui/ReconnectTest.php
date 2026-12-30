@@ -2,12 +2,57 @@
 
 declare(strict_types=1);
 
+use App\SecureNotes\Server\SecureNotesService;
 use App\SecureNotes\Tui\ApiBackend;
 use App\SecureNotes\Tui\Viewer\ViewerData;
 use App\SecureNotes\Tui\Viewer\ViewerScreen;
 use Tests\Support\Processes as Tool;
+use TheVosCache\McpSuite\Service\Client\ServiceClient;
+use TheVosCache\McpSuite\Service\Client\Starter;
 use TheVosCache\McpSuite\Tui\Notifier;
 use TheVosCache\McpSuite\Tui\Testing\Render;
+
+it('hides what it showed before it tries to reach the service again', function (): void {
+    $service = Tool::serve($this->home);
+    Tool::cli($this->home, ['project:create', 'Acme', '--protection=own'], [], "own password 1\nown password 1\n");
+    // Like a tool that was removed: nothing can start the service again, and trying takes a while.
+    $tries = 0;
+    $starter = new class(function () use (&$tries): void {
+        $tries++;
+    }) implements Starter
+    {
+        public function __construct(private readonly Closure $try) {}
+
+        public function start(): void
+        {
+            ($this->try)();
+        }
+    };
+    $client = new ServiceClient(Tool::socket($this->home), ['client' => 'viewer', 'name' => 'test'], SecureNotesService::API, $starter, 'securenotes', 0.2);
+    $data = new ViewerData(new ApiBackend($client), 'project', 'acme', notifier: new Notifier(fn (string $out) => null));
+    $data->open();
+    $viewer = ViewerScreen::viewer($data, fn (Closure $work, ?string $notice = null): mixed => $work());
+    openScreen($viewer, 'own password 1');
+    $data->act('notes.create', ['title' => 'Secret plan', 'summary' => 'x', 'body' => 'y']);
+    $viewer->tick();
+    expect(Render::text($viewer->build()))->not->toContain('is locked');
+
+    $service->signal(SIGTERM);
+    $service->wait();
+    $viewer->tick();
+
+    expect($tries)->toBe(0)
+        ->and($data->index)->toBe([])
+        ->and($viewer->showsLockScreen())->toBeTrue()
+        ->and(Render::text($viewer->build()))->toContain('The service stopped or restarted, and wiped every key.');
+
+    // After that it does try again, and says when that fails.
+    expect(Tool::waitFor(function () use ($viewer, $data): bool {
+        $viewer->tick();
+
+        return $data->problem !== null;
+    }, 10.0))->toBeTrue()->and($tries)->toBeGreaterThan(0);
+});
 
 it('hides what it showed and opens the container again when the service restarts under it', function (): void {
     $service = Tool::serve($this->home);
@@ -27,7 +72,7 @@ it('hides what it showed and opens the container again when the service restarts
     Tool::waitFor(function () use ($viewer, $data): bool {
         $viewer->tick();
 
-        return $data->isLocked() && $data->opened !== [];
+        return $data->isLocked() && $data->problem === null && Tool::client($this->home)->call('container.list')['containers'][0]['tui'];
     }, 5.0);
 
     expect($data->isLocked())->toBeTrue()
@@ -36,3 +81,21 @@ it('hides what it showed and opens the container again when the service restarts
         ->and(Render::text($viewer->build()))->toContain('The service stopped or restarted, and wiped every key.')
         ->and(collect(Tool::client($this->home)->call('container.list')['containers'])->firstWhere('slug', 'acme')['tui'])->toBeTrue();
 });
+
+it('closes the linked spaces that were unlocked before it reaches the service again', function (array $event): void {
+    Tool::serve($this->home);
+    Tool::cli($this->home, ['project:create', 'Acme', '--protection=none']);
+    $data = new ViewerData(new ApiBackend(Tool::client($this->home, 'viewer')), 'project', 'acme', notifier: new Notifier(fn (string $out) => null));
+    $data->open();
+    $data->opened['spaces'] = [
+        ['slug' => 'team', 'locked' => false, 'config' => ['protection' => 'keyring']],
+        ['slug' => 'plain', 'locked' => false, 'config' => ['protection' => 'none']],
+    ];
+
+    (fn () => $this->onEvents([$event]))->call($data);
+
+    expect(array_column($data->spaces(), 'locked', 'slug'))->toBe(['team' => true, 'plain' => false]);
+})->with([
+    'connection lost' => [['event' => ApiBackend::CONNECTION_LOST, 'data' => []]],
+    'space locked' => [['event' => 'lock.changed', 'data' => ['kind' => 'space', 'slug' => 'team', 'locked' => true, 'why' => 'stopping']]],
+]);

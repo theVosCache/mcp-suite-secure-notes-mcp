@@ -291,7 +291,8 @@ the dashboard manage. They keep honest clients apart: any same-user process can 
 commands (such as `link`) ask for no password. The client name is what the client reported; it is logged, never
 trusted.
 
-**Ending**: on `service.stop`, `self-update`, SIGTERM, SIGINT and SIGHUP the service ends every viewer code, wipes its
+**Ending**: on `service.stop`, `self-update`, SIGTERM, SIGINT and SIGHUP, and within a few seconds after its own PHAR was
+removed or replaced (by Homebrew, for example), the service ends every viewer code, wipes its
 copies of every master key, the run key and the codes' hash key, and removes its socket.
 
 **Updates** (`securenotes self-update`): the PHAR is downloaded from the latest GitHub release and checked against a

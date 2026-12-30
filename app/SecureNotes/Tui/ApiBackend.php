@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\SecureNotes\Tui;
 
 use TheVosCache\McpSuite\Service\Client\ServiceClient;
+use TheVosCache\McpSuite\Service\Server\ServiceError;
 use Throwable;
 
 /**
@@ -38,9 +39,9 @@ final class ApiBackend implements Backend
 
     public function events(): array
     {
-        $this->subscribe();
         $events = [];
         try {
+            $this->subscribe();
             while (($event = $this->client->nextEvent(0.001)) !== null) {
                 $events[] = $event;
             }
@@ -66,8 +67,13 @@ final class ApiBackend implements Backend
         $this->subscribed = true;
         try {
             $this->client->call('subscribe', ['events' => ['*']]);
-        } catch (Throwable) {
+        } catch (ServiceError) {
             $this->subscribed = false;
+        } catch (Throwable $problem) {
+            // Nothing answers: trying the call itself too would only wait as long again.
+            $this->subscribed = false;
+
+            throw $problem;
         }
     }
 }

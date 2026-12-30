@@ -21,6 +21,12 @@ abstract class ScreenData
 
     protected bool $dirty = true;
 
+    /** Until when tick() leaves the service alone, so the screen is drawn and keys are handled first. */
+    private float $restUntil = 0.0;
+
+    /** onEvents() hid something: that has to leave the screen before anything is loaded. */
+    protected bool $drawFirst = false;
+
     public function __construct(public readonly Backend $backend, public readonly StatusMessage $message = new StatusMessage) {}
 
     /**
@@ -40,9 +46,23 @@ abstract class ScreenData
 
     public function tick(): bool
     {
+        if (microtime(true) < $this->restUntil) {
+            return false;
+        }
+        $asked = $this->dirty;
         $events = $this->backend->events();
         if ($events !== []) {
             $this->onEvents($events);
+        }
+        $drawFirst = $this->drawFirst;
+        $this->drawFirst = false;
+        if ($drawFirst && ! $asked) {
+            // Reaching the service can take long, or fail for good (the tool was removed). Not when a load was asked
+            // for: that caller needs the answer now.
+            $this->restUntil = microtime(true) + 0.3;
+            $this->version++;
+
+            return true;
         }
         if (! $this->dirty) {
             return false;
@@ -55,6 +75,8 @@ abstract class ScreenData
             $this->dirty = true;
             $this->problem = $exception->getMessage();
             $this->message->set('The service does not answer: '.$exception->getMessage(), true);
+            // Each try can take long: in between, the screen is drawn and keys work.
+            $this->restUntil = microtime(true) + 2.0;
         }
         $this->version++;
 
@@ -69,6 +91,7 @@ abstract class ScreenData
     public function reload(): void
     {
         $this->dirty = true;
+        $this->restUntil = 0.0;
     }
 
     /**
@@ -89,7 +112,7 @@ abstract class ScreenData
         if ($done !== null) {
             $this->message->set($done);
         }
-        $this->dirty = true;
+        $this->reload();
 
         return $answer;
     }

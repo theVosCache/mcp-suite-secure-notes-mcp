@@ -18,8 +18,8 @@
         "laravel-zero/foundation": "^13.23",
         "laravel-zero/framework": "^13.0",
         "laravel/mcp": "^1.4",
-        "thevoscache/mcp-suite-common": "^0.5",
-        "thevoscache/mcp-suite-service": "^0.4.1",
+        "thevoscache/mcp-suite-common": "^0.6",
+        "thevoscache/mcp-suite-service": "^0.5",
         "thevoscache/mcp-suite-tui": "^0.5"
     },
     "require-dev": {

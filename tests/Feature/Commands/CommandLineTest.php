@@ -30,6 +30,15 @@ it('allows setup, list, build and self-update before setup', function (): void {
         ->and($list->getOutput())->toContain('self-update');
 });
 
+it('stops the service before setup too, and when nothing runs', function (string $setUp): void {
+    // Homebrew runs it before it removes a version: a failure would block the upgrade.
+    $stop = Processes::cli($this->home, ['serve:stop'], ['SECURENOTES_SETUP_EXECUTED' => $setUp]);
+
+    expect($stop->getExitCode())->toBe(0)
+        ->and($stop->getOutput())->toContain('is not running')
+        ->and($stop->getErrorOutput())->toBe('');
+})->with(['true', 'false']);
+
 it('sets up without asking when the options are given', function (): void {
     // In-process: a checkout's real binary would write the checkout's own .env.
     $this->artisan('setup', ['--timezone' => 'Europe/Amsterdam', '--no-interaction' => true])->assertExitCode(0);

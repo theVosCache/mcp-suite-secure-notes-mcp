@@ -301,13 +301,10 @@ final class ViewerData extends ScreenData
             if ($event['event'] === ApiBackend::CONNECTION_LOST) {
                 // Whatever was unlocked may be gone: show nothing protected until the service says again (the next
                 // load opens the container on the new connection).
-                $this->opened['container']['locked'] = true;
-                $this->index = [];
-                $this->review = [];
-                $this->info = [];
-                $this->sessions = [];
-                $this->tokens = [];
-                $this->calls = [];
+                $this->hide();
+                foreach ($this->spaces() as $space) {
+                    $this->hideSpace((string) $space['slug']);
+                }
                 $this->lockedBy = 'connection';
                 // A new service run knows nothing of the old code.
                 $this->unlocker->forgetCode();
@@ -319,6 +316,13 @@ final class ViewerData extends ScreenData
             $ours = ($data['kind'] ?? null) === $this->kind && ($data['slug'] ?? null) === $this->slug;
             if ($ours && $event['event'] === 'lock.changed') {
                 $this->lockedBy = ($data['locked'] ?? false) ? (string) ($data['why'] ?? '') : null;
+                if ($data['locked'] ?? false) {
+                    // Also the last a stopping service says: after it, nothing may answer any more.
+                    $this->hide();
+                }
+            }
+            if ($event['event'] === 'lock.changed' && ($data['kind'] ?? null) === 'space' && ($data['locked'] ?? false)) {
+                $this->hideSpace((string) ($data['slug'] ?? ''));
             }
             if ($ours && $event['event'] === 'info.requested') {
                 $this->message->set('An AI asks to change the project info: see the Project info tab (a approves, r denies).');
@@ -341,6 +345,35 @@ final class ViewerData extends ScreenData
             }
         }
         $this->dirty = true;
+    }
+
+    /**
+     * Takes everything protected off the screen, before the service is asked anything.
+     */
+    private function hide(): void
+    {
+        $this->opened['container']['locked'] = true;
+        $this->index = [];
+        $this->review = [];
+        $this->info = [];
+        $this->infoRequests = [];
+        $this->sessions = [];
+        $this->tokens = [];
+        $this->calls = [];
+        $this->drawFirst = true;
+    }
+
+    /**
+     * A linked space that was locked: its open notes close. One without a password never locks.
+     */
+    private function hideSpace(string $slug): void
+    {
+        foreach ($this->spaces() as $i => $space) {
+            if ($space['slug'] === $slug && ($space['config']['protection'] ?? 'none') !== 'none') {
+                $this->opened['spaces'][$i]['locked'] = true;
+                $this->drawFirst = true;
+            }
+        }
     }
 
     protected function load(): void

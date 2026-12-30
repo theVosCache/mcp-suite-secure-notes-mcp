@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\SecureNotes;
 
 use Phar;
+use TheVosCache\McpSuite\Common\Install\HomebrewCask;
 use TheVosCache\McpSuite\Common\Tool;
 
 /**
@@ -26,7 +27,8 @@ final class SecureNotes
     }
 
     /**
-     * How to run this tool again (to start the service): the PHAR, or php with the checkout's entry script.
+     * How to run this tool again (to start the service or a viewer): the PHAR, or php with the checkout's entry
+     * script. In a Homebrew cask it is the link in `<prefix>/bin`: the PHAR's own path is gone after an upgrade.
      *
      * @return list<string>
      */
@@ -34,6 +36,6 @@ final class SecureNotes
     {
         $phar = Phar::running(false);
 
-        return $phar !== '' ? [$phar] : [PHP_BINARY, base_path(self::NAME)];
+        return $phar !== '' ? [HomebrewCask::running()?->link() ?? $phar] : [PHP_BINARY, base_path(self::NAME)];
     }
 }
